@@ -1,0 +1,563 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {
+    IERC20Detailed
+} from "@aave-v3-origin/src/contracts/dependencies/openzeppelin/contracts/IERC20Detailed.sol";
+import {
+    IPoolAddressesProvider
+} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
+import {IPool} from "@aave-v3-origin/src/contracts/interfaces/IPool.sol";
+import {
+    IAaveOracle
+} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
+import {
+    AaveProtocolDataProvider
+} from "@aave-v3-origin/src/contracts/helpers/AaveProtocolDataProvider.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {
+    SafeERC20
+} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {
+    ReentrancyGuard
+} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
+import {
+    Initializable
+} from "@openzeppelin/contracts/proxy/utils/Initializable.sol";
+import {IKaskadStrategy} from "../interfaces/IKaskadStrategy.sol";
+import {IEligibilityConfig} from "../interfaces/IEligibilityConfig.sol";
+import {KaskadGovernor} from "./KaskadGovernor.sol";
+import {KSKD} from "../KSKD.sol";
+import {DecisionParams} from "../utils/DecisionParams.sol";
+import {EpochConfig} from "../config/kaskad/EpochConfig.sol";
+import {StKSKDVault} from "../pools/StKSKDVault.sol";
+
+contract KaskadStrategy is
+    Initializable,
+    ReentrancyGuard,
+    AccessControl,
+    IKaskadStrategy,
+    IEligibilityConfig,
+    EpochConfig
+{
+    using SafeERC20 for IERC20;
+
+    uint256 private constant PRECISION = 1e18;
+
+    IERC20 public immutable basketToken;
+    KSKD public immutable kskd;
+
+    KaskadGovernor public governor;
+
+    IPoolAddressesProvider public immutable addressesProvider;
+    IAaveOracle public immutable priceOracle;
+
+    AaveProtocolDataProvider public immutable dataProvider;
+    StKSKDVault public stKskdVault;
+
+    mapping(address => uint256) public lifetimeVotes;
+
+    uint256 public lambdaTvl = 1e18;
+    uint256 public lambdaStake = 1e18;
+    uint256 public phi = 1e16;
+
+    mapping(address => UserEpochState) private userEpochState;
+
+    uint256 public supplierDepositMinUsd = 100 * 1e8;
+    uint16 public supplierUptimeThresholdBps = 9000;
+    uint16 public borrowerLtvThresholdBps = 1500;
+    uint16 public borrowerUptimeThresholdBps = 5500;
+    uint16 public emissionSplitBps = 5000;
+    uint16 public cashflowToVotersBpsGov = 5000;
+    uint16 public supplyAdjustmentShareBpsGov = 1500;
+    uint16 public coreFundingShareBpsGov = 500;
+    uint16 public milestoneTvlVsVestedBps = 5000; // 50% to TVL, 50% to Vested (default)
+    uint16 public undistributedToNextEpochBps = 5000; // 50% to next epoch, 50% to burn (default)
+
+    uint256 private constant SUPPLIER_DEPOSIT_MIN_USD = 100 * 1e8;
+    uint256 private constant SUPPLIER_DEPOSIT_MAX_USD = 115 * 1e8;
+
+    // Staking time boost: saturating function with 180 days half-life
+    uint256 private constant STAKE_BOOST_MAX = 1e18; // 100% max boost
+    uint256 private constant STAKE_HALF_LIFE = 180 days; // 50% boost at 6 months
+    uint16 private constant SUPPLIER_UPTIME_MIN_BPS = 8000;
+    uint16 private constant SUPPLIER_UPTIME_MAX_BPS = 9250;
+    uint16 private constant BORROWER_LTV_MIN_BPS = 1500;
+    uint16 private constant BORROWER_LTV_MAX_BPS = 2000;
+    uint16 private constant BORROWER_UPTIME_MIN_BPS = 5000;
+    uint16 private constant BORROWER_UPTIME_MAX_BPS = 6000;
+
+    address[] public reserveList;
+    mapping(address => bool) private isReserveToken;
+
+    modifier onlyGovernor() {
+        if (msg.sender != address(governor)) revert StrategyNotGovernor();
+        _;
+    }
+
+    constructor(
+        IERC20 basketToken_,
+        KSKD kskd_,
+        IPoolAddressesProvider provider_,
+        address admin_
+    ) {
+        if (
+            address(basketToken_) == address(0) ||
+            address(kskd_) == address(0) ||
+            address(provider_) == address(0) ||
+            admin_ == address(0)
+        ) revert StrategyZeroAddress();
+
+        basketToken = basketToken_;
+        kskd = kskd_;
+        addressesProvider = provider_;
+        priceOracle = IAaveOracle(provider_.getPriceOracle());
+        dataProvider = AaveProtocolDataProvider(
+            provider_.getPoolDataProvider()
+        );
+
+        _grantRole(DEFAULT_ADMIN_ROLE, admin_);
+
+        _initReserves();
+    }
+
+    /// @notice Initialize strategy with dependent contracts (one-time)
+    /// @param governor_ The KaskadGovernor contract
+    /// @param stKskdVault_ The stKSKD staking vault
+    function initialize(
+        KaskadGovernor governor_,
+        address stKskdVault_
+    ) external initializer {
+        if (address(governor_) == address(0) || stKskdVault_ == address(0))
+            revert StrategyZeroAddress();
+
+        governor = governor_;
+        stKskdVault = StKSKDVault(stKskdVault_);
+    }
+
+    function currentEpoch() public view returns (uint256) {
+        if (address(governor) == address(0)) return 0;
+        return governor.currentEpoch();
+    }
+
+    function setCoefficients(
+        uint256 lambdaTvl_,
+        uint256 lambdaStake_,
+        uint256 phi_
+    ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        if (lambdaTvl_ == 0 || lambdaStake_ == 0)
+            revert StrategyInvalidLambda();
+        lambdaTvl = lambdaTvl_;
+        lambdaStake = lambdaStake_;
+        phi = phi_;
+        emit CoefficientsUpdated(lambdaTvl, lambdaStake, phi);
+    }
+
+    function votingWeight(
+        address account
+    ) external view virtual override returns (uint256) {
+        uint256 tvlComponent = _calculateTvlComponent(account);
+        uint256 loyaltyTerm = _calculateLoyaltyTerm(account);
+        return tvlComponent + loyaltyTerm;
+    }
+
+    function _calculateTvlComponent(
+        address account
+    ) internal view returns (uint256) {
+        uint256 epoch = currentEpoch();
+        UserEpochState storage state = userEpochState[account];
+
+        uint256 supplyTerm = _calculateSupplyTerm(account, state, epoch);
+        uint256 borrowTerm = _calculateBorrowTerm(account, state, epoch);
+
+        return (lambdaTvl * (supplyTerm + borrowTerm)) / PRECISION;
+    }
+
+    function _calculateSupplyTerm(
+        address account,
+        UserEpochState storage state,
+        uint256 epoch
+    ) internal view returns (uint256) {
+        IPool pool = IPool(addressesProvider.getPool());
+        (uint256 collateralBase, , , , , ) = pool.getUserAccountData(account);
+
+        uint256 protocolCollateral = _totalCollateralBase();
+        if (protocolCollateral == 0 || collateralBase < supplierDepositMinUsd) {
+            return 0;
+        }
+
+        // Check eligibility based on timestamp
+        uint64 eligibleSince = state.supplierEligibleSince;
+        if (eligibleSince == 0) {
+            return 0;
+        }
+
+        // Calculate uptime for current epoch
+        uint16 uptimeBps = _calculateUptimeBps(eligibleSince, epoch);
+        if (uptimeBps < supplierUptimeThresholdBps) {
+            return 0;
+        }
+
+        uint256 supplyTerm = (collateralBase * PRECISION) / protocolCollateral;
+        return (supplyTerm * uptimeBps) / 10_000;
+    }
+
+    function _calculateBorrowTerm(
+        address account,
+        UserEpochState storage state,
+        uint256 epoch
+    ) internal view returns (uint256) {
+        IPool pool = IPool(addressesProvider.getPool());
+        (, uint256 debtBase, , , uint256 userLtv, ) = pool.getUserAccountData(
+            account
+        );
+
+        uint256 protocolDebt = _totalDebtBase();
+        if (
+            protocolDebt == 0 ||
+            debtBase == 0 ||
+            userLtv < borrowerLtvThresholdBps
+        ) {
+            return 0;
+        }
+
+        // Check eligibility based on timestamp
+        uint64 eligibleSince = state.borrowerEligibleSince;
+        if (eligibleSince == 0) {
+            return 0;
+        }
+
+        // Calculate uptime for current epoch
+        uint16 uptimeBps = _calculateUptimeBps(eligibleSince, epoch);
+        if (uptimeBps < borrowerUptimeThresholdBps) {
+            return 0;
+        }
+
+        uint256 borrowTerm = (debtBase * PRECISION) / protocolDebt;
+        return (borrowTerm * uptimeBps) / 10_000;
+    }
+
+    function _calculateLoyaltyTerm(
+        address account
+    ) internal view returns (uint256) {
+        uint256 stakeComponent;
+        if (address(stKskdVault) != address(0)) {
+            uint256 shares = stKskdVault.balanceOf(account);
+            if (shares > 0) {
+                uint256 totalShares = stKskdVault.totalSupply();
+                uint256 duration = stKskdVault.holdingDuration(account);
+
+                // Saturating time boost: grows fast initially, plateaus at MAX
+                // boost = duration * MAX / (duration + HALF_LIFE)
+                uint256 timeBoost = (duration * STAKE_BOOST_MAX) /
+                    (duration + STAKE_HALF_LIFE);
+
+                // Share of pool × time boost
+                uint256 shareRatio = (shares * PRECISION) / totalShares;
+                stakeComponent = (shareRatio * timeBoost) / STAKE_BOOST_MAX;
+            }
+        }
+
+        uint256 loyaltyComponent = stakeComponent +
+            (phi * lifetimeVotes[account]);
+        return (lambdaStake * loyaltyComponent) / PRECISION;
+    }
+
+    function notifyVote(address voter) external override {
+        if (msg.sender != address(governor)) revert StrategyNotGovernor();
+        lifetimeVotes[voter] += 1;
+        emit VoteNotified(voter, lifetimeVotes[voter]);
+    }
+
+    function applyDecision(
+        DecisionParams.Decision decision,
+        uint16 valueBps
+    ) external override onlyGovernor {
+        if (decision == DecisionParams.Decision.TVL_MIN_SUPPLY_USD) {
+            // value is raw USD (e.g. 100 = $100), convert to 8 decimals
+            supplierDepositMinUsd = uint256(valueBps) * 1e8;
+            emit SupplierDepositThresholdUpdated(supplierDepositMinUsd);
+        } else if (
+            decision == DecisionParams.Decision.TVL_MIN_SUPPLY_UPTIME_BPS
+        ) {
+            supplierUptimeThresholdBps = valueBps;
+            emit SupplierUptimeThresholdUpdated(valueBps);
+        } else if (decision == DecisionParams.Decision.BORROWER_MIN_LTV_BPS) {
+            borrowerLtvThresholdBps = valueBps;
+            emit BorrowerLtvThresholdUpdated(valueBps);
+        } else if (
+            decision == DecisionParams.Decision.BORROWER_MIN_UPTIME_BPS
+        ) {
+            borrowerUptimeThresholdBps = valueBps;
+            emit BorrowerUptimeThresholdUpdated(valueBps);
+        } else if (
+            decision == DecisionParams.Decision.EMISSION_SUPPLIERS_SHARE_BPS
+        ) {
+            emissionSplitBps = valueBps;
+            emit EmissionSplitUpdated(valueBps);
+        } else if (
+            decision == DecisionParams.Decision.UNDISTRIBUTED_TO_NEXT_EPOCH_BPS
+        ) {
+            undistributedToNextEpochBps = valueBps;
+            emit UndistributedSplitUpdated(valueBps);
+        } else if (
+            decision == DecisionParams.Decision.DAO_TVL_INCENTIVES_SHARE_BPS
+        ) {
+            cashflowToVotersBpsGov = valueBps;
+            emit CashflowToVotersShareUpdated(valueBps);
+        } else if (decision == DecisionParams.Decision.DAO_BURN_SHARE_BPS) {
+            supplyAdjustmentShareBpsGov = valueBps;
+            emit SupplyAdjustmentShareUpdated(valueBps);
+        } else if (
+            decision == DecisionParams.Decision.DAO_KASPA_CORE_SHARE_BPS
+        ) {
+            coreFundingShareBpsGov = valueBps;
+            emit CoreFundingShareUpdated(valueBps);
+        } else if (
+            decision ==
+            DecisionParams.Decision.MILESTONE_TVL_VS_VESTED_SHARE_BPS
+        ) {
+            milestoneTvlVsVestedBps = valueBps;
+            emit MilestoneSplitUpdated(valueBps);
+        } else {
+            revert StrategyDecisionNotSupported();
+        }
+    }
+
+    function supplierMinDepositUsd() external view returns (uint256) {
+        return supplierDepositMinUsd;
+    }
+
+    function getProtocolTVL() external view returns (uint256) {
+        return _totalCollateralBase();
+    }
+
+    function getUserEpochState(
+        address user
+    ) external view returns (UserEpochState memory) {
+        return userEpochState[user];
+    }
+
+    function isEligibleSupplier(
+        address user,
+        uint256 epoch
+    ) external view returns (bool) {
+        UserEpochState storage state = userEpochState[user];
+        uint64 eligibleSince = state.supplierEligibleSince;
+        if (eligibleSince == 0) return false;
+
+        uint16 uptimeBps = _calculateUptimeBps(eligibleSince, epoch);
+        return
+            uptimeBps >= supplierUptimeThresholdBps &&
+            state.supplierBase >= supplierDepositMinUsd;
+    }
+
+    function isEligibleBorrower(
+        address user,
+        uint256 epoch
+    ) external view returns (bool) {
+        UserEpochState storage state = userEpochState[user];
+        uint64 eligibleSince = state.borrowerEligibleSince;
+        if (eligibleSince == 0) return false;
+
+        uint16 uptimeBps = _calculateUptimeBps(eligibleSince, epoch);
+
+        IPool pool = IPool(addressesProvider.getPool());
+        (, , , , uint256 userLtv, ) = pool.getUserAccountData(user);
+
+        return
+            uptimeBps >= borrowerUptimeThresholdBps &&
+            userLtv >= borrowerLtvThresholdBps;
+    }
+
+    function syncParticipation(address account) external override {
+        if (account == address(0)) revert StrategyZeroAddress();
+        uint256 epoch = currentEpoch();
+        UserEpochState storage state = userEpochState[account];
+        _rollUserEpoch(state, epoch);
+        _snapshotPositions(account, state);
+        emit ParticipationSynced(
+            account,
+            epoch,
+            state.supplierBase,
+            state.borrowerBase
+        );
+    }
+
+    function _snapshotPositions(
+        address account,
+        UserEpochState storage state
+    ) internal {
+        IPool pool = IPool(addressesProvider.getPool());
+        (uint256 collateralBase, uint256 debtBase, , , uint256 userLtv, ) = pool
+            .getUserAccountData(account);
+        _updateSupplierState(state, collateralBase);
+        _updateBorrowerState(state, debtBase, userLtv);
+    }
+
+    function _rollUserEpoch(
+        UserEpochState storage state,
+        uint256 epoch
+    ) internal {
+        if (state.epochId == epoch) {
+            return;
+        }
+        state.epochId = epoch;
+        state.supplierBase = 0;
+        state.borrowerBase = 0;
+        // Note: we do NOT reset eligibleSince timestamps on epoch change
+        // Eligibility persists across epochs until user exits eligible status
+        state.supplierEligible = false;
+        state.borrowerEligible = false;
+    }
+
+    function _updateSupplierState(
+        UserEpochState storage state,
+        uint256 collateralBase
+    ) internal {
+        bool wasEligible = state.supplierEligibleSince != 0;
+        bool isEligible = collateralBase >= supplierDepositMinUsd;
+        
+        if (!wasEligible && isEligible) {
+            // Entered eligible status
+            state.supplierEligibleSince = uint64(block.timestamp);
+        } else if (wasEligible && !isEligible) {
+            // Exited eligible status - ActivityTracker will finalize rewards
+            state.supplierEligibleSince = 0;
+        }
+        // If was and remains eligible - timestamp stays unchanged
+        
+        state.supplierEligible = isEligible;
+        state.supplierBase = collateralBase;
+    }
+
+    function _updateBorrowerState(
+        UserEpochState storage state,
+        uint256 debtBase,
+        uint256 userLtv
+    ) internal {
+        bool wasEligible = state.borrowerEligibleSince != 0;
+        bool isEligible = debtBase > 0 && userLtv >= borrowerLtvThresholdBps;
+        
+        if (!wasEligible && isEligible) {
+            // Entered eligible status
+            state.borrowerEligibleSince = uint64(block.timestamp);
+        } else if (wasEligible && !isEligible) {
+            // Exited eligible status - ActivityTracker will finalize rewards
+            state.borrowerEligibleSince = 0;
+        }
+        // If was and remains eligible - timestamp stays unchanged
+        
+        state.borrowerEligible = isEligible;
+        state.borrowerBase = debtBase;
+    }
+
+    /// @notice Calculate uptime in basis points for a given eligibility timestamp and epoch
+    /// @param eligibleSince Timestamp when user became eligible (0 = not eligible)
+    /// @param epochId The epoch to calculate uptime for
+    /// @return Uptime in basis points (0-10000)
+    function _calculateUptimeBps(
+        uint64 eligibleSince,
+        uint256 epochId
+    ) internal view returns (uint16) {
+        if (eligibleSince == 0) return 0;
+        
+        uint256 epochStart = EpochConfig.start(epochId);
+        uint256 epochEnd = EpochConfig.end(epochId);
+        uint256 epochDuration = EpochConfig.DURATION;
+        
+        // If became eligible after epoch ended - no uptime
+        if (eligibleSince >= epochEnd) return 0;
+        
+        // Calculate effective start (max of eligibleSince and epochStart)
+        uint256 effectiveStart = eligibleSince > epochStart ? eligibleSince : epochStart;
+        
+        // Calculate effective end (min of now and epochEnd)
+        uint256 effectiveEnd = block.timestamp < epochEnd ? block.timestamp : epochEnd;
+        
+        if (effectiveStart >= effectiveEnd) return 0;
+        
+        uint256 eligibleTime = effectiveEnd - effectiveStart;
+        
+        if (eligibleTime >= epochDuration) return 10_000;
+        
+        return uint16((eligibleTime * 10_000) / epochDuration);
+    }
+
+    // ============ New View Functions for ActivityTracker ============
+
+    /// @notice Get the timestamp when user became supplier-eligible
+    /// @param user The user address
+    /// @return Timestamp when user became eligible (0 = not eligible)
+    function getSupplierEligibleSince(address user) external view returns (uint64) {
+        return userEpochState[user].supplierEligibleSince;
+    }
+
+    /// @notice Get the timestamp when user became borrower-eligible
+    /// @param user The user address
+    /// @return Timestamp when user became eligible (0 = not eligible)
+    function getBorrowerEligibleSince(address user) external view returns (uint64) {
+        return userEpochState[user].borrowerEligibleSince;
+    }
+
+    /// @notice Get uptime thresholds for suppliers and borrowers
+    /// @return supplier Supplier uptime threshold in basis points
+    /// @return borrower Borrower uptime threshold in basis points
+    function getUptimeThresholds() external view returns (uint16 supplier, uint16 borrower) {
+        return (supplierUptimeThresholdBps, borrowerUptimeThresholdBps);
+    }
+
+    function _initReserves() internal {
+        IPool pool = IPool(addressesProvider.getPool());
+        address[] memory reserves = pool.getReservesList();
+        reserveList = reserves;
+
+        for (uint256 i; i < reserves.length; ++i) {
+            (address aToken, , address variableDebtToken) = dataProvider
+                .getReserveTokensAddresses(reserves[i]);
+            if (aToken != address(0)) {
+                isReserveToken[aToken] = true;
+            }
+            if (variableDebtToken != address(0)) {
+                isReserveToken[variableDebtToken] = true;
+            }
+        }
+        emit ReservesRefreshed(reserveList);
+    }
+
+    function _totalCollateralBase() internal view returns (uint256 total) {
+        address[] memory reserves = reserveList;
+        if (reserves.length == 0) {
+            return 0;
+        }
+        IAaveOracle oracle = priceOracle;
+        for (uint256 i; i < reserves.length; ++i) {
+            (address aToken, , ) = dataProvider.getReserveTokensAddresses(
+                reserves[i]
+            );
+            uint256 supply = IERC20Detailed(aToken).totalSupply();
+            if (supply == 0) continue;
+            uint256 price = oracle.getAssetPrice(reserves[i]);
+            uint8 decimals = IERC20Detailed(reserves[i]).decimals();
+            total += (supply * price) / (10 ** decimals);
+        }
+    }
+
+    function _totalDebtBase() internal view returns (uint256 total) {
+        address[] memory reserves = reserveList;
+        if (reserves.length == 0) {
+            return 0;
+        }
+        IAaveOracle oracle = priceOracle;
+        for (uint256 i; i < reserves.length; ++i) {
+            (, , address variableDebtToken) = dataProvider
+                .getReserveTokensAddresses(reserves[i]);
+            uint256 debt = IERC20Detailed(variableDebtToken).totalSupply();
+            if (debt == 0) continue;
+            uint256 price = oracle.getAssetPrice(reserves[i]);
+            uint8 decimals = IERC20Detailed(reserves[i]).decimals();
+            total += (debt * price) / (10 ** decimals);
+        }
+    }
+}
