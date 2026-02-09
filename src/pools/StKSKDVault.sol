@@ -117,9 +117,7 @@ contract StKSKDVault is ERC20, ReentrancyGuard, Pausable, Ownable {
                 entryTime[from] = oldEntry + timeLost;
             }
 
-            // FIX C-15: Receiver's entryTime is NOT modified if they already have tokens
-            // This prevents time dilution griefing attacks
-            // Only initialize for new recipients
+            // Only initialize entryTime for new recipients
             if (entryTime[to] == 0) {
                 entryTime[to] = uint64(block.timestamp);
             }

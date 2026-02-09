@@ -17,8 +17,6 @@ contract Basket4626 is ERC20, ReentrancyGuard, Pausable, AccessControl, Errors {
     address[] public tokens;
     mapping(address => uint8) public decimals;
 
-    // FIX C-16: Virtual offset for inflation attack mitigation (OpenZeppelin v4.9+ pattern)
-    // Virtual shares = 10^DECIMALS_OFFSET, Virtual assets = 1
     uint8 constant DECIMALS_OFFSET = 3;
 
     function _virtualShares() internal pure returns (uint256) {
@@ -58,7 +56,6 @@ contract Basket4626 is ERC20, ReentrancyGuard, Pausable, AccessControl, Errors {
             decimals[t] = d;
             tokens.push(t);
         }
-        // FIX C-16: Removed dead shares mint - using virtual offset instead
     }
 
     function allowToken(
@@ -111,14 +108,12 @@ contract Basket4626 is ERC20, ReentrancyGuard, Pausable, AccessControl, Errors {
     }
 
     function convertToShares(uint256 assets) public view returns (uint256) {
-        // FIX C-16: Virtual offset prevents inflation attack
         uint256 ts = totalSupply() + _virtualShares();
         uint256 ta = totalAssets() + _virtualAssets();
         return (assets * ts) / ta;
     }
 
     function convertToAssets(uint256 shares) public view returns (uint256) {
-        // FIX C-16: Virtual offset prevents inflation attack
         uint256 ts = totalSupply() + _virtualShares();
         uint256 ta = totalAssets() + _virtualAssets();
         return (shares * ta) / ts;
@@ -185,7 +180,6 @@ contract Basket4626 is ERC20, ReentrancyGuard, Pausable, AccessControl, Errors {
 
         if (assets == 0) revert ZeroAmount();
 
-        // FIX C-16: Use virtual offset for share calculation
         uint256 ts = totalSupply() + _virtualShares();
         uint256 ta = vBefore + _virtualAssets();
         shares = (assets * ts) / ta;
@@ -238,7 +232,6 @@ contract Basket4626 is ERC20, ReentrancyGuard, Pausable, AccessControl, Errors {
     }
 
     function valueOf(address account) external view returns (uint256) {
-        // Use virtual offset for consistent valuation
         uint256 ts = totalSupply() + _virtualShares();
         uint256 ta = totalAssets() + _virtualAssets();
         return (ta * balanceOf(account)) / ts;

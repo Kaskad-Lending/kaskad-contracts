@@ -230,12 +230,8 @@ contract KaskadStrategy is
         UserEpochState storage state,
         uint256 epoch
     ) internal view returns (uint256) {
-        // Flash loan protection: use snapshotted collateral, not current value
-        // This prevents attackers from flash loaning to inflate their voting weight
         uint256 collateralBase = state.supplierBase;
 
-        // Cooldown check: position must have been synced at least VOTING_COOLDOWN ago
-        // This prevents flash loan attacks where attacker syncs and votes in same tx
         if (state.lastSyncTimestamp + VOTING_COOLDOWN > block.timestamp) {
             return 0;
         }
@@ -245,13 +241,11 @@ contract KaskadStrategy is
             return 0;
         }
 
-        // Check eligibility based on timestamp
         uint64 eligibleSince = state.supplierEligibleSince;
         if (eligibleSince == 0) {
             return 0;
         }
 
-        // Calculate uptime for current epoch
         uint16 uptimeBps = _calculateUptimeBps(eligibleSince, epoch);
         if (uptimeBps < supplierUptimeThresholdBps) {
             return 0;
@@ -266,15 +260,12 @@ contract KaskadStrategy is
         UserEpochState storage state,
         uint256 epoch
     ) internal view returns (uint256) {
-        // Flash loan protection: use snapshotted debt, not current value
         uint256 debtBase = state.borrowerBase;
 
-        // Cooldown check: position must have been synced at least VOTING_COOLDOWN ago
         if (state.lastSyncTimestamp + VOTING_COOLDOWN > block.timestamp) {
             return 0;
         }
 
-        // LTV still needs current check for safety (but debtBase is snapshotted)
         IPool pool = IPool(addressesProvider.getPool());
         (, , , , uint256 userLtv, ) = pool.getUserAccountData(account);
 
@@ -287,13 +278,11 @@ contract KaskadStrategy is
             return 0;
         }
 
-        // Check eligibility based on timestamp
         uint64 eligibleSince = state.borrowerEligibleSince;
         if (eligibleSince == 0) {
             return 0;
         }
 
-        // Calculate uptime for current epoch
         uint16 uptimeBps = _calculateUptimeBps(eligibleSince, epoch);
         if (uptimeBps < borrowerUptimeThresholdBps) {
             return 0;

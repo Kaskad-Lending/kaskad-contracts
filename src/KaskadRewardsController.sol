@@ -158,7 +158,6 @@ contract KaskadRewardsController is
         uint256 toNextEpoch = (undistributed * toNextEpochBps) / 10000;
         uint256 toBurn = undistributed - toNextEpoch;
 
-        // Add recycled amount to next epoch's pool
         if (toNextEpoch > 0) {
             recycledForEpoch[epoch + 1][reward] += toNextEpoch;
         }
@@ -315,7 +314,6 @@ contract KaskadRewardsController is
         uint256 toNextEpoch = (undistributed * toNextEpochBps) / 10000;
         uint256 toBurn = undistributed - toNextEpoch;
 
-        // FIX C-13: Add recycled amount to next epoch's pool
         if (toNextEpoch > 0) {
             recycledForEpoch[epoch + 1][reward] += toNextEpoch;
         }
