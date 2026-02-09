@@ -4,7 +4,6 @@ pragma solidity ^0.8.24;
 import {Test} from "forge-std/Test.sol";
 import {StKSKDVault} from "../../src/pools/StKSKDVault.sol";
 import {ERC20Mintable} from "../../src/mocks/ERC20Mintable.sol";
-import {IStKSKDVault} from "../../src/interfaces/IStKSKDVault.sol";
 
 contract StKSKDVaultTest is Test {
     StKSKDVault internal vault;
@@ -15,7 +14,7 @@ contract StKSKDVaultTest is Test {
 
     function setUp() public {
         kskd = new ERC20Mintable("KSKD", "K", 18);
-        vault = new StKSKDVault(kskd, "stKSKD", "STK");
+        vault = new StKSKDVault(kskd, "stKSKD", "STK", address(this));
         kskd.mint(user, 1_000 ether);
         kskd.mint(other, 1_000 ether);
     }
@@ -61,13 +60,13 @@ contract StKSKDVaultTest is Test {
     function testStakeZeroReverts() public {
         vm.startPrank(user);
         kskd.approve(address(vault), type(uint256).max);
-        vm.expectRevert(IStKSKDVault.ZeroAmount.selector);
+        vm.expectRevert(StKSKDVault.ZeroAmount.selector);
         vault.stake(0);
         vm.stopPrank();
     }
 
     function testUnstakeZeroReverts() public {
-        vm.expectRevert(IStKSKDVault.ZeroAmount.selector);
+        vm.expectRevert(StKSKDVault.ZeroAmount.selector);
         vault.unstake(0);
     }
 
@@ -79,5 +78,89 @@ contract StKSKDVaultTest is Test {
         vault.unstake(20 ether);
         vm.stopPrank();
     }
-}
 
+    /// @notice Test C-15 fix: Time dilution attack is prevented
+    /// Existing stakers should NOT have their entryTime diluted by incoming transfers
+    function testTimeDilutionAttackPrevented() public {
+        // Victim stakes 1 KSKD for 365 days
+        vm.startPrank(user);
+        kskd.approve(address(vault), type(uint256).max);
+        vault.stake(1 ether);
+        uint256 victimOriginalEntry = vault.entryTime(user);
+        vm.stopPrank();
+
+        vm.warp(block.timestamp + 365 days);
+        uint256 victimDurationBefore = vault.holdingDuration(user);
+        assertGe(victimDurationBefore, 365 days - 1); // ~365 days
+
+        // Attacker stakes 1M KSKD (simulating flash loan attack)
+        vm.startPrank(other);
+        kskd.approve(address(vault), type(uint256).max);
+        // Mint more to simulate 1M
+        kskd.mint(other, 1_000_000 ether);
+        vault.stake(1_000_000 ether);
+
+        // Attacker transfers all to victim
+        vault.transfer(user, 1_000_000 ether);
+        vm.stopPrank();
+
+        // Victim's entryTime should NOT have changed (FIX C-15)
+        assertEq(
+            vault.entryTime(user),
+            victimOriginalEntry,
+            "Entry time should not change"
+        );
+
+        // Victim's duration should still be ~365 days
+        uint256 victimDurationAfter = vault.holdingDuration(user);
+        assertEq(
+            victimDurationAfter,
+            victimDurationBefore,
+            "Duration should not change"
+        );
+
+        // Victim now has 1M + 1 ether tokens but keeps their time
+        assertEq(vault.balanceOf(user), 1_000_001 ether);
+    }
+
+    // ============ H-01: Pausable Tests ============
+
+    function testPauseBlocksStake() public {
+        vault.pause();
+        vm.startPrank(user);
+        kskd.approve(address(vault), 100 ether);
+        vm.expectRevert();
+        vault.stake(100 ether);
+        vm.stopPrank();
+    }
+
+    function testPauseBlocksUnstake() public {
+        vm.startPrank(user);
+        kskd.approve(address(vault), 100 ether);
+        vault.stake(100 ether);
+        vm.stopPrank();
+
+        vault.pause();
+
+        vm.prank(user);
+        vm.expectRevert();
+        vault.unstake(50 ether);
+    }
+
+    function testUnpauseRestoresOperations() public {
+        vault.pause();
+        vault.unpause();
+
+        vm.startPrank(user);
+        kskd.approve(address(vault), 100 ether);
+        vault.stake(100 ether);
+        assertEq(vault.balanceOf(user), 100 ether);
+        vm.stopPrank();
+    }
+
+    function testOnlyOwnerCanPause() public {
+        vm.prank(user);
+        vm.expectRevert();
+        vault.pause();
+    }
+}

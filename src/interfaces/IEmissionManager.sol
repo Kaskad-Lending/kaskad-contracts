@@ -11,13 +11,20 @@ interface IEmissionManager {
         uint256 supplierAmount,
         uint256 borrowerAmount
     );
-    
-    event RewardsConfigured(address[] assets, uint88 emissionPerSecond, uint32 distributionEnd);
 
-    function distributeEpochEmission(uint256 epoch) external;
-    function maybeDistributeEpoch(uint256 epoch) external returns (bool distributed);
+    event RewardsConfigured(
+        address[] assets,
+        uint88 emissionPerSecond,
+        uint32 distributionEnd
+    );
+
+    function maybeDistributeEpoch(
+        uint256 epoch
+    ) external returns (bool distributed);
+
     function configureAssets(address[] calldata assets) external;
+
     function isEpochDistributed(uint256 epoch) external view returns (bool);
+
     function emissionSplitBps() external view returns (uint16);
 }
-

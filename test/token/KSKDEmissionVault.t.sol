@@ -12,7 +12,7 @@ contract KSKDEmissionVaultTest is Test {
     address internal receiver = address(0xB);
 
     function setUp() public {
-        vault = new KSKDEmissionVault();
+        vault = new KSKDEmissionVault(block.timestamp);
         kskd = new ERC20Mintable("KSKD", "K", 18);
         kskd.mint(address(vault), 1_000_000 ether);
     }
@@ -32,7 +32,7 @@ contract KSKDEmissionVaultTest is Test {
     function testInitializeZeroAddressesRevert() public {
         vm.expectRevert(KSKDEmissionVault.ZeroAddress.selector);
         vault.initialize(ERC20Mintable(address(0)), manager);
-        KSKDEmissionVault vault2 = new KSKDEmissionVault();
+        KSKDEmissionVault vault2 = new KSKDEmissionVault(block.timestamp);
         vm.expectRevert(KSKDEmissionVault.ZeroAddress.selector);
         vault2.initialize(kskd, address(0));
     }
@@ -41,7 +41,7 @@ contract KSKDEmissionVaultTest is Test {
         vault.initialize(kskd, manager);
         vm.prank(manager);
         uint256 amount = vault.pullForEpoch(0, receiver);
-        assertEq(amount, (vault.emissionPool() * 33) / 10000);
+        assertEq(amount, vault.emissionPool() / 117);
         assertEq(vault.emittedTotal(), amount);
         assertTrue(vault.epochClaimed(0));
         assertEq(kskd.balanceOf(receiver), amount);
@@ -68,7 +68,7 @@ contract KSKDEmissionVaultTest is Test {
         // Before initialize, kskd is address(0) which triggers NotInitialized
         // But since EMISSION_MANAGER_ROLE is also not set, we get AccessControl error first
         // Testing that the vault cannot be used before initialization
-        KSKDEmissionVault vault2 = new KSKDEmissionVault();
+        KSKDEmissionVault vault2 = new KSKDEmissionVault(block.timestamp);
         vm.expectRevert(); // AccessControl or NotInitialized - both are valid
         vault2.pullForEpoch(0, receiver);
     }

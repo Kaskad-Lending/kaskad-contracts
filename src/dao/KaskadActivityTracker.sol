@@ -2,12 +2,8 @@
 pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {
-    SafeERC20
-} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import {
-    IScaledBalanceToken
-} from "@aave-v3-origin/src/contracts/interfaces/IScaledBalanceToken.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {IScaledBalanceToken} from "@aave-v3-origin/src/contracts/interfaces/IScaledBalanceToken.sol";
 import {EpochConfig} from "../config/kaskad/EpochConfig.sol";
 import {IKaskadStrategy} from "../interfaces/IKaskadStrategy.sol";
 import {IKaskadActivityTracker} from "../interfaces/IKaskadActivityTracker.sol";
@@ -51,6 +47,40 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         uint64 borrowerSince;
     }
 
+    // ============ TWAP TVL Oracle State ============
+
+    /// @notice Checkpoint for historical TVL lookback
+    struct TvlCheckpoint {
+        uint64 timestamp;
+        uint192 cumulative;
+    }
+
+    /// @notice Cumulative TVL × time (for TWAP calculation)
+    uint256 public tvlCumulative;
+
+    /// @notice Last recorded TVL value (used in next accumulation)
+    uint256 public lastTvlValue;
+
+    /// @notice Timestamp of last TVL update
+    uint256 public lastTvlUpdateTime;
+
+    /// @notice Ring buffer of daily checkpoints for 7-day TWAP
+    TvlCheckpoint[8] public tvlCheckpoints;
+
+    /// @notice Current index in checkpoint ring buffer
+    uint8 public tvlCheckpointIndex;
+
+    /// @notice Interval between checkpoints
+    uint256 public constant TVL_CHECKPOINT_INTERVAL = 1 days;
+
+    /// @notice TWAP lookback period
+    uint256 public constant TWAP_PERIOD = 7 days;
+
+    /// @notice Minimum staleness - ignores most recent data for flash loan protection
+    uint256 public constant MIN_STALENESS = 1 hours;
+
+    // ============ Errors ============
+
     error OnlyRewardsController();
 
     modifier onlyRewardsController() {
@@ -58,7 +88,11 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         _;
     }
 
-    constructor(IKaskadStrategy strategy_, KaskadRewardsController rewards_) {
+    constructor(
+        IKaskadStrategy strategy_,
+        KaskadRewardsController rewards_,
+        uint256 epochStartTimestamp
+    ) EpochConfig(epochStartTimestamp) {
         if (
             address(strategy_) == address(0) || address(rewards_) == address(0)
         ) {
@@ -77,41 +111,64 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
     ) external onlyRewardsController {
         uint256 currentEpoch = current();
 
-        // 1. Snapshot previous epoch indices if needed
+        // 0. Update TWAP TVL accumulator (uses previous TVL, flash-loan resistant)
+        _updateTvlAccumulator();
+
+        // 1. Initialize user index FIRST - before snapshot updates the global index
+        //    This ensures userIndex captures the index BEFORE the snapshot update,
+        //    so (snapshotIndex - userIndex) > 0 when claiming rewards.
+        _initializeUserIndexIfNeeded(user, asset, currentEpoch);
+
+        // 2. Snapshot previous epoch indices if needed (this updates global index)
         _maybeSnapshotPreviousEpoch(asset, currentEpoch, totalSupply);
 
-        // 2. Get eligibility BEFORE sync
-        uint64 oldSupplierSince = STRATEGY.getSupplierEligibleSince(user);
-        uint64 oldBorrowerSince = STRATEGY.getBorrowerEligibleSince(user);
+        // 2.5 Seal past epochs using pre-transfer balance (flash loan protection)
+        //     handleAction is called BEFORE balance update, so scaledBalanceOf
+        //     returns the OLD balance. This locks in correct rewards before
+        //     the balance changes.
+        _closeForAsset(user, asset, currentEpoch);
 
-        // 3. Sync participation (updates eligibleSince in Strategy)
+        // 3. Get eligibility BEFORE sync
+        (
+            ,
+            ,
+            ,
+            uint64 oldSupplierSince,
+            uint64 oldBorrowerSince,
+            ,
+            ,
+
+        ) = STRATEGY.userEpochState(user);
+
+        // 4. Sync participation (updates position data, sets eligibility flag)
         STRATEGY.syncParticipation(user);
 
-        // 4. Get eligibility AFTER sync and check for exits
-        uint64 newSupplierSince = STRATEGY.getSupplierEligibleSince(user);
-        uint64 newBorrowerSince = STRATEGY.getBorrowerEligibleSince(user);
+        // 5. Get eligibility status AFTER sync (check flag, not timestamp)
+        (, , , , , , bool supplierEligible, bool borrowerEligible) = STRATEGY
+            .userEpochState(user);
 
-        // 5. If user EXITED supplier eligible status - finalize rewards for ALL assets
-        if (oldSupplierSince != 0 && newSupplierSince == 0) {
+        // 6. If user WAS eligible but no longer meets threshold - finalize rewards then reset
+        if (oldSupplierSince != 0 && !supplierEligible) {
             _finalizeAllAssetsForUser(
                 user,
                 oldSupplierSince,
                 true,
                 currentEpoch
             );
+            // Reset eligibility AFTER rewards are finalized
+            STRATEGY.resetSupplierEligibility(user);
         }
-        // 6. If user EXITED borrower eligible status - finalize rewards for ALL assets
-        if (oldBorrowerSince != 0 && newBorrowerSince == 0) {
+        // 7. If user WAS borrower-eligible but no longer meets threshold
+        if (oldBorrowerSince != 0 && !borrowerEligible) {
             _finalizeAllAssetsForUser(
                 user,
                 oldBorrowerSince,
                 false,
                 currentEpoch
             );
+            // Reset eligibility AFTER rewards are finalized
+            STRATEGY.resetBorrowerEligibility(user);
         }
-
-        // 7. Initialize user index if needed
-        _initializeUserIndexIfNeeded(user, asset, currentEpoch);
     }
 
     /// @notice Finalize rewards for all configured assets when user exits eligibility
@@ -160,41 +217,50 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
             address reward = REWARDS.getAssetReward(asset, r);
             UserRewards storage ur = _userRewards[user][asset][reward];
 
-            if (ur.userIndex == 0) {
+            if (!ur.initialized) {
                 ur.userIndex = uint128(REWARDS.getRewardIndex(asset, reward));
                 ur.lastClaimedEpoch = uint64(currentEpoch);
+                ur.initialized = true;
             }
         }
     }
 
     /// @notice Close user epochs and claim rewards - called before claim
     function closeUserEpochs(address[] calldata assets, address user) external {
+        uint256 currentEpoch = current();
+        for (uint256 i = 0; i < assets.length; ++i) {
+            _closeForAsset(user, assets[i], currentEpoch);
+        }
+    }
+
+    /// @notice Close past epochs for a single asset using current balance
+    /// @dev When called from handleAction, scaledBalanceOf returns the pre-transfer
+    ///      balance (Aave calls handleAction BEFORE updating balances). This ensures
+    ///      rewards for past epochs are calculated with the correct historical balance.
+    function _closeForAsset(
+        address user,
+        address asset,
+        uint256 currentEpoch
+    ) internal {
+        uint256 totalSupply = IScaledBalanceToken(asset).scaledTotalSupply();
+        uint256 userBalance = IScaledBalanceToken(asset).scaledBalanceOf(user);
+        uint256 assetUnit = 10 ** REWARDS.getAssetDecimals(asset);
+
+        _maybeSnapshotPreviousEpoch(asset, currentEpoch, totalSupply);
+
         ProcessContext memory ctx;
         ctx.user = user;
-        ctx.currentEpoch = current();
-        ctx.supplierSince = STRATEGY.getSupplierEligibleSince(user);
-        ctx.borrowerSince = STRATEGY.getBorrowerEligibleSince(user);
-        (ctx.supplierThreshold, ctx.borrowerThreshold) = STRATEGY
-            .getUptimeThresholds();
+        ctx.asset = asset;
+        ctx.currentEpoch = currentEpoch;
+        ctx.totalSupply = totalSupply;
+        ctx.userBalance = userBalance;
+        ctx.assetUnit = assetUnit;
+        (, , , ctx.supplierSince, ctx.borrowerSince, , , ) = STRATEGY
+            .userEpochState(user);
+        ctx.supplierThreshold = STRATEGY.supplierUptimeThresholdBps();
+        ctx.borrowerThreshold = STRATEGY.borrowerUptimeThresholdBps();
 
-        for (uint256 i = 0; i < assets.length; ++i) {
-            ctx.asset = assets[i];
-            ctx.totalSupply = IScaledBalanceToken(ctx.asset)
-                .scaledTotalSupply();
-            ctx.userBalance = IScaledBalanceToken(ctx.asset).scaledBalanceOf(
-                user
-            );
-            ctx.assetUnit = 10 ** REWARDS.getAssetDecimals(ctx.asset);
-
-            // Snapshot if needed
-            _maybeSnapshotPreviousEpoch(
-                ctx.asset,
-                ctx.currentEpoch,
-                ctx.totalSupply
-            );
-
-            _processAssetRewards(ctx);
-        }
+        _processAssetRewards(ctx);
     }
 
     /// @notice Process all rewards for an asset
@@ -207,7 +273,7 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
             UserRewards storage ur = _userRewards[ctx.user][ctx.asset][reward];
 
             // Skip if never initialized or already processed
-            if (ur.userIndex == 0 || ur.lastClaimedEpoch >= ctx.currentEpoch)
+            if (!ur.initialized || ur.lastClaimedEpoch >= ctx.currentEpoch)
                 continue;
 
             _processEpochsForReward(ctx, reward, ur);
@@ -293,8 +359,8 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
 
             // Need to snapshot if last snapshot is before previous epoch
             if (
-                lastSnapshot < currentEpoch - 1 ||
-                (lastSnapshot == 0 && currentEpoch > 0)
+                currentEpoch > 0 &&
+                (lastSnapshot < currentEpoch - 1 || lastSnapshot == 0)
             ) {
                 _snapshotEpoch(asset, reward, totalSupply, currentEpoch);
             }
@@ -305,16 +371,23 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
     /// @dev Only snapshots the last epoch, not all missed epochs.
     ///      Rewards accumulated during skipped epochs are attributed to this snapshot epoch.
     ///      This ensures eligibility is checked at the time rewards are realized.
+    /// @dev We fetch current totalSupply directly from the token because IncentivizedERC20
+    ///      passes oldTotalSupply to handleAction, which is 0 on the first mint.
+    ///      By the time handleAction is called, the actual _totalSupply is already updated.
     function _snapshotEpoch(
         address asset,
         address reward,
-        uint256 totalSupply,
+        uint256 /* totalSupply - ignored, we fetch current value */,
         uint256 currentEpoch
     ) internal {
+        // Fetch actual current totalSupply - it's already updated by the time handleAction is called
+        uint256 actualTotalSupply = IScaledBalanceToken(asset)
+            .scaledTotalSupply();
+
         uint256 index = REWARDS.updateRewardIndexForTracker(
             asset,
             reward,
-            totalSupply
+            actualTotalSupply
         );
 
         // Only snapshot the most recent completed epoch
@@ -345,9 +418,9 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         ctx.assetUnit = 10 ** REWARDS.getAssetDecimals(asset);
         ctx.eligibleEpoch = _epochAtTimestamp(eligibleSince);
 
-        (uint16 supplierThreshold, uint16 borrowerThreshold) = STRATEGY
-            .getUptimeThresholds();
-        ctx.threshold = isSupplier ? supplierThreshold : borrowerThreshold;
+        ctx.threshold = isSupplier
+            ? STRATEGY.supplierUptimeThresholdBps()
+            : STRATEGY.borrowerUptimeThresholdBps();
 
         uint256 numRewards = REWARDS.getAssetAvailableRewardsCount(asset);
 
@@ -367,7 +440,7 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
 
         // Ensure snapshots are up to date
         uint256 lastSnapshot = lastSnapshotEpoch[ctx.asset][reward];
-        if (lastSnapshot < ctx.currentEpoch - 1 && ctx.currentEpoch > 0) {
+        if (ctx.currentEpoch > 0 && lastSnapshot < ctx.currentEpoch - 1) {
             _snapshotEpoch(
                 ctx.asset,
                 reward,
@@ -504,5 +577,107 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
     ) internal view returns (uint256) {
         if (timestamp < START_TIMESTAMP) return 0;
         return (timestamp - START_TIMESTAMP) / DURATION;
+    }
+
+    // ============ TWAP TVL Oracle Functions ============
+
+    /// @notice Update the TVL accumulator - called on every user action
+    /// @dev Uses previous TVL value for accumulation to prevent flash loan manipulation
+    function _updateTvlAccumulator() internal {
+        uint256 elapsed = block.timestamp - lastTvlUpdateTime;
+        if (elapsed == 0) return;
+
+        // Accumulate OLD TVL × elapsed time (not current TVL!)
+        // This means flash loans in current tx don't affect the cumulative
+        if (lastTvlUpdateTime > 0) {
+            tvlCumulative += lastTvlValue * elapsed;
+        }
+
+        // Snapshot current TVL for NEXT accumulation
+        lastTvlValue = STRATEGY.getProtocolTVL();
+        lastTvlUpdateTime = block.timestamp;
+
+        // Record daily checkpoint for historical lookback
+        TvlCheckpoint storage lastCp = tvlCheckpoints[tvlCheckpointIndex];
+        if (
+            block.timestamp >=
+            uint256(lastCp.timestamp) + TVL_CHECKPOINT_INTERVAL ||
+            lastCp.timestamp == 0
+        ) {
+            tvlCheckpointIndex = (tvlCheckpointIndex + 1) % 8;
+            tvlCheckpoints[tvlCheckpointIndex] = TvlCheckpoint({
+                timestamp: uint64(block.timestamp),
+                cumulative: uint192(tvlCumulative)
+            });
+        }
+    }
+
+    /// @notice Find the checkpoint closest to (but before) a target timestamp
+    /// @param targetTime The timestamp to find a checkpoint before
+    /// @return timestamp The checkpoint timestamp (0 if not found)
+    /// @return cumulative The cumulative value at that checkpoint
+    function _findCheckpointBefore(
+        uint256 targetTime
+    ) internal view returns (uint256 timestamp, uint256 cumulative) {
+        uint256 bestTime = 0;
+        uint256 bestCumulative = 0;
+
+        for (uint8 i = 0; i < 8; i++) {
+            TvlCheckpoint storage cp = tvlCheckpoints[i];
+            uint256 cpTime = uint256(cp.timestamp);
+
+            if (cpTime > 0 && cpTime <= targetTime && cpTime > bestTime) {
+                bestTime = cpTime;
+                bestCumulative = uint256(cp.cumulative);
+            }
+        }
+
+        return (bestTime, bestCumulative);
+    }
+
+    /// @notice Get Time-Weighted Average TVL over the TWAP period
+    /// @dev Returns 0 if insufficient history. Uses staleness threshold to ignore recent data.
+    /// @return Average TVL over the period, or 0 if not enough data
+    function getTwapTVL() external view returns (uint256) {
+        // Find checkpoint approximately TWAP_PERIOD ago
+        uint256 targetTime = block.timestamp - TWAP_PERIOD;
+        (uint256 pastTime, uint256 pastCumulative) = _findCheckpointBefore(
+            targetTime
+        );
+
+        // Need at least one historical checkpoint
+        if (pastTime == 0) return 0;
+
+        // Calculate current cumulative, but ignore data from last MIN_STALENESS
+        // This protects against flash loan manipulation
+        uint256 safeTime = block.timestamp > MIN_STALENESS
+            ? block.timestamp - MIN_STALENESS
+            : 0;
+
+        // If last update was after safe time, use last update time
+        if (lastTvlUpdateTime > safeTime) {
+            safeTime = lastTvlUpdateTime;
+        }
+
+        // Can't calculate if safe time is before our past checkpoint
+        if (safeTime <= pastTime) return 0;
+
+        // Calculate cumulative up to safe time
+        uint256 elapsed = safeTime - lastTvlUpdateTime;
+        uint256 currentCumulative = tvlCumulative;
+        if (elapsed > 0 && lastTvlUpdateTime > 0) {
+            currentCumulative += lastTvlValue * elapsed;
+        }
+
+        // TWAP = (cumulative_now - cumulative_past) / time_delta
+        uint256 timeDelta = safeTime - pastTime;
+        return (currentCumulative - pastCumulative) / timeDelta;
+    }
+
+    /// @notice Check if TWAP oracle has enough history
+    function hasTwapHistory() external view returns (bool) {
+        uint256 targetTime = block.timestamp - TWAP_PERIOD;
+        (uint256 pastTime, ) = _findCheckpointBefore(targetTime);
+        return pastTime > 0;
     }
 }

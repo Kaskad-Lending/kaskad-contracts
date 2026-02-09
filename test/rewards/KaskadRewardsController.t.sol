@@ -16,13 +16,21 @@ contract KaskadRewardsControllerTest is Test {
     function setUp() public {
         oracle = new MockAaveOracle();
         strategy = new MockRewardsStrategy();
-        kskd = new KSKD("Kaskad", "KSKD", address(0x1), address(0x2), address(0x3), address(0x4));
+        kskd = new KSKD(
+            "Kaskad",
+            "KSKD",
+            address(0x1),
+            address(0x2),
+            address(0x3),
+            address(0x4)
+        );
         controller = new KaskadRewardsController(
             emissionManager,
             address(oracle),
-            address(0x5),
             address(strategy),
-            address(kskd)
+            address(kskd),
+            block.timestamp,
+            address(this)
         );
         controller.initialize(address(this));
     }
@@ -34,7 +42,8 @@ contract KaskadRewardsControllerTest is Test {
         controller.recordUndistributed(0, address(kskd), amount);
         vm.warp(block.timestamp + 31 days);
         controller.recycleUndistributed(0, address(kskd));
-        uint256 toNext = (amount * strategy.undistributedToNextEpochBps()) / 10000;
+        uint256 toNext = (amount * strategy.undistributedToNextEpochBps()) /
+            10000;
         assertEq(controller.getUndistributed(0, address(kskd)), amount);
         assertEq(kskd.balanceOf(address(controller)), toNext);
         vm.expectRevert(KaskadRewardsController.EpochAlreadyRecycled.selector);
@@ -43,14 +52,23 @@ contract KaskadRewardsControllerTest is Test {
 
     function testRecordUndistributedUnauthorized() public {
         vm.prank(address(0xB));
-        vm.expectRevert(KaskadRewardsController.ActivityTrackerUnauthorized.selector);
+        vm.expectRevert(
+            KaskadRewardsController.ActivityTrackerUnauthorized.selector
+        );
         controller.recordUndistributed(0, address(kskd), 1 ether);
     }
 
     function testRecordAccruedUnauthorized() public {
         vm.prank(address(0xB));
-        vm.expectRevert(KaskadRewardsController.ActivityTrackerUnauthorized.selector);
-        controller.recordAccruedReward(address(1), address(2), address(kskd), 1);
+        vm.expectRevert(
+            KaskadRewardsController.ActivityTrackerUnauthorized.selector
+        );
+        controller.recordAccruedReward(
+            address(1),
+            address(2),
+            address(kskd),
+            1
+        );
     }
 
     function testRecycleTooEarly() public {
@@ -90,7 +108,12 @@ contract KaskadRewardsControllerTest is Test {
         address user = address(0xB);
         DummyActivityTracker dummy = new DummyActivityTracker();
         KaskadRewardsController ctrl = new KaskadRewardsController(
-            emissionManager, address(oracle), address(0x5), address(strategy), address(kskd)
+            emissionManager,
+            address(oracle),
+            address(strategy),
+            address(kskd),
+            block.timestamp,
+            address(this)
         );
         ctrl.initialize(address(dummy));
         asset.setBalance(user, 1e18, 10e18);
@@ -101,7 +124,12 @@ contract KaskadRewardsControllerTest is Test {
         address[] memory assets = new address[](1);
         assets[0] = address(asset);
         vm.prank(user);
-        uint256 claimed = ctrl.claimRewards(assets, type(uint256).max, user, address(kskd));
+        uint256 claimed = ctrl.claimRewards(
+            assets,
+            type(uint256).max,
+            user,
+            address(kskd)
+        );
         assertEq(claimed, 500);
         assertEq(kskd.balanceOf(user), 500);
     }
@@ -111,7 +139,12 @@ contract KaskadRewardsControllerTest is Test {
         address user = address(0xB);
         DummyActivityTracker dummy = new DummyActivityTracker();
         KaskadRewardsController ctrl = new KaskadRewardsController(
-            emissionManager, address(oracle), address(0x5), address(strategy), address(kskd)
+            emissionManager,
+            address(oracle),
+            address(strategy),
+            address(kskd),
+            block.timestamp,
+            address(this)
         );
         ctrl.initialize(address(dummy));
         asset.setBalance(user, 1e18, 10e18);
@@ -122,16 +155,27 @@ contract KaskadRewardsControllerTest is Test {
         address[] memory assets = new address[](1);
         assets[0] = address(asset);
         vm.prank(user);
-        uint256 claimed = ctrl.claimRewardsToSelf(assets, type(uint256).max, address(kskd));
+        uint256 claimed = ctrl.claimRewardsToSelf(
+            assets,
+            type(uint256).max,
+            address(kskd)
+        );
         assertEq(claimed, 200);
         assertEq(kskd.balanceOf(user), 200);
     }
 
     function testInitializeZeroReverts() public {
         KaskadRewardsController ctrl = new KaskadRewardsController(
-            emissionManager, address(oracle), address(0x5), address(strategy), address(kskd)
+            emissionManager,
+            address(oracle),
+            address(strategy),
+            address(kskd),
+            block.timestamp,
+            address(this)
         );
-        vm.expectRevert(KaskadRewardsController.ActivityTrackerZeroAddress.selector);
+        vm.expectRevert(
+            KaskadRewardsController.ActivityTrackerZeroAddress.selector
+        );
         ctrl.initialize(address(0));
     }
 }
@@ -163,4 +207,3 @@ contract MockRewardsStrategy {
         return 10_000;
     }
 }
-

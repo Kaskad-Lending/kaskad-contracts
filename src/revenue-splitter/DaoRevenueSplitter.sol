@@ -2,29 +2,41 @@
 pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {
-    SafeERC20
-} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import {
-    ReentrancyGuard
-} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
-import {
-    Initializable
-} from "@openzeppelin/contracts/proxy/utils/Initializable.sol";
+import {Initializable} from "@openzeppelin/contracts/proxy/utils/Initializable.sol";
 import {Basket4626} from "../utils/Basket4626.sol";
 import {DecisionParams} from "../utils/DecisionParams.sol";
-import {IDaoRevenueSplitter} from "../interfaces/IDaoRevenueSplitter.sol";
 import {IKaskadStrategy} from "../interfaces/IKaskadStrategy.sol";
 
 contract DaoRevenueSplitter is
     Initializable,
     ReentrancyGuard,
+    Pausable,
     AccessControl,
-    DecisionParams,
-    IDaoRevenueSplitter
+    DecisionParams
 {
     using SafeERC20 for IERC20;
+
+    error ZeroAddress();
+    error ZeroAmount();
+    error ZeroReceiver();
+    error RangeOutOfBounds();
+
+    event SplitExecuted(
+        uint256 amountIn,
+        uint256 toVoters,
+        uint256 toBuyback,
+        uint256 toTreasury,
+        uint256 toCoreFunding
+    );
+    event CashflowToVotersUpdated(uint16 bps);
+    event CoreFundingUpdated(uint16 bps);
+    event TreasuryUpdated(address treasury);
+    event CoreFundingWalletUpdated(address wallet);
+    event SupplyAdjustmentUpdated(address supplyAdjustment);
 
     Basket4626 public immutable basket;
     IKaskadStrategy public strategy;
@@ -46,8 +58,11 @@ contract DaoRevenueSplitter is
         uint16 coreFundingBps_
     ) {
         if (address(basket_) == address(0)) revert ZeroAddress();
-        if (admin_ == address(0) || treasury_ == address(0) || coreFundingWallet_ == address(0))
-            revert ZeroAddress();
+        if (
+            admin_ == address(0) ||
+            treasury_ == address(0) ||
+            coreFundingWallet_ == address(0)
+        ) revert ZeroAddress();
         if (supplyAdjustment_ == address(0)) revert ZeroAddress();
 
         basket = basket_;
@@ -91,7 +106,9 @@ contract DaoRevenueSplitter is
         _setCashflowToVotersBps(bps);
     }
 
-    function setCoreFundingBps(uint16 bps) external onlyRole(DEFAULT_ADMIN_ROLE) {
+    function setCoreFundingBps(
+        uint16 bps
+    ) external onlyRole(DEFAULT_ADMIN_ROLE) {
         _setCoreFundingBps(bps);
     }
 
@@ -125,7 +142,7 @@ contract DaoRevenueSplitter is
     function split(
         uint256 basketShares,
         address receiver
-    ) external nonReentrant {
+    ) external nonReentrant whenNotPaused {
         if (basketShares == 0) revert ZeroAmount();
         if (receiver == address(0)) revert ZeroReceiver();
         if (address(strategy) == address(0)) revert ZeroAddress();
@@ -140,9 +157,12 @@ contract DaoRevenueSplitter is
         uint16 buybackBps = strategy.supplyAdjustmentShareBpsGov();
         uint16 coreBps = strategy.coreFundingShareBpsGov();
 
-        uint256 toVoters = (basketShares * votersBps) / 10_000;
-        uint256 toBuyback = (basketShares * buybackBps) / 10_000;
-        uint256 toCore = (basketShares * coreBps) / 10_000;
+        uint256 totalBps = uint256(votersBps) + buybackBps + coreBps;
+        uint256 divisor = totalBps > 10_000 ? totalBps : 10_000;
+
+        uint256 toVoters = (basketShares * votersBps) / divisor;
+        uint256 toBuyback = (basketShares * buybackBps) / divisor;
+        uint256 toCore = (basketShares * coreBps) / divisor;
         uint256 toTreasury = basketShares - toVoters - toBuyback - toCore;
 
         // Transfer Basket tokens to voter (they can use it as they wish)
@@ -163,6 +183,24 @@ contract DaoRevenueSplitter is
             IERC20(address(basket)).safeTransfer(coreFundingWallet, toCore);
         }
 
-        emit SplitExecuted(basketShares, toVoters, toBuyback, toTreasury, toCore);
+        emit SplitExecuted(
+            basketShares,
+            toVoters,
+            toBuyback,
+            toTreasury,
+            toCore
+        );
+    }
+
+    // ============ Emergency Pause ============
+
+    /// @notice Pause all state-changing operations
+    function pause() external onlyRole(DEFAULT_ADMIN_ROLE) {
+        _pause();
+    }
+
+    /// @notice Unpause operations
+    function unpause() external onlyRole(DEFAULT_ADMIN_ROLE) {
+        _unpause();
     }
 }

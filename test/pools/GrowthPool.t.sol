@@ -8,6 +8,7 @@ import {ERC20Mintable} from "../../src/mocks/ERC20Mintable.sol";
 contract GrowthPoolTest is Test {
     ERC20Mintable internal kskd;
     MockGrowthStrategy internal strategy;
+    MockTwapOracle internal twapOracle;
     MockCommunityReceiver internal receiver;
     address internal rewards = address(0x99);
     GrowthPool internal pool;
@@ -16,16 +17,31 @@ contract GrowthPoolTest is Test {
     function setUp() public {
         kskd = new ERC20Mintable("KSKD", "K", 18);
         strategy = new MockGrowthStrategy();
+        twapOracle = new MockTwapOracle();
         receiver = new MockCommunityReceiver(kskd);
-        pool = new GrowthPool(kskd, address(strategy), rewards, address(receiver), budget);
+        pool = new GrowthPool(
+            kskd,
+            address(strategy),
+            address(twapOracle),
+            rewards,
+            address(receiver),
+            budget,
+            block.timestamp
+        );
         kskd.mint(address(pool), budget);
     }
 
     function testTriggerTGE() public {
         uint256 expected = (budget * pool.TGE_RELEASE_BPS()) / 10000;
         pool.triggerTGE();
-        assertEq(receiver.lastAmount(), expected - (expected * strategy.milestoneTvlVsVestedBps()) / 10000);
-        assertEq(kskd.balanceOf(rewards), (expected * strategy.milestoneTvlVsVestedBps()) / 10000);
+        assertEq(
+            receiver.lastAmount(),
+            expected - (expected * strategy.milestoneTvlVsVestedBps()) / 10000
+        );
+        assertEq(
+            kskd.balanceOf(rewards),
+            (expected * strategy.milestoneTvlVsVestedBps()) / 10000
+        );
         vm.expectRevert(GrowthPool.AlreadyReleased.selector);
         pool.triggerTGE();
     }
@@ -35,7 +51,11 @@ contract GrowthPoolTest is Test {
         pool.triggerMonthlyRelease(0);
         vm.expectRevert(GrowthPool.MonthNotReached.selector);
         pool.triggerMonthlyRelease(2);
-        strategy.setTVL(10_000_000 * 1e8);
+
+        // Set TWAP TVL high enough for milestones
+        twapOracle.setTwapTVL(10_000_000 * 1e8);
+        twapOracle.setHasHistory(true);
+
         pool.triggerMilestone(1);
         pool.triggerMilestone(2);
         pool.triggerMilestone(3);
@@ -45,6 +65,13 @@ contract GrowthPoolTest is Test {
     }
 
     function testMilestoneNotMetReverts() public {
+        // No TWAP history = TwapNotReady
+        vm.expectRevert(GrowthPool.TwapNotReady.selector);
+        pool.triggerMilestone(1);
+
+        // With history but low TVL = MilestoneNotMet
+        twapOracle.setHasHistory(true);
+        twapOracle.setTwapTVL(0);
         vm.expectRevert(GrowthPool.MilestoneNotMet.selector);
         pool.triggerMilestone(1);
     }
@@ -80,8 +107,33 @@ contract MockGrowthStrategy {
         return tvl;
     }
 
+    function getProtocolTVLCached() external view returns (uint256) {
+        return tvl;
+    }
+
     function setTVL(uint256 tvl_) external {
         tvl = tvl_;
+    }
+}
+
+contract MockTwapOracle {
+    uint256 public twapTvl;
+    bool public hasHistory;
+
+    function getTwapTVL() external view returns (uint256) {
+        return twapTvl;
+    }
+
+    function hasTwapHistory() external view returns (bool) {
+        return hasHistory;
+    }
+
+    function setTwapTVL(uint256 tvl_) external {
+        twapTvl = tvl_;
+    }
+
+    function setHasHistory(bool has_) external {
+        hasHistory = has_;
     }
 }
 
@@ -98,4 +150,3 @@ contract MockCommunityReceiver {
         token.transferFrom(msg.sender, address(this), amount);
     }
 }
-

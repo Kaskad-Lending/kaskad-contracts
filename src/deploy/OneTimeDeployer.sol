@@ -2,42 +2,36 @@
 pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {
-    IPoolAddressesProvider
-} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
-import {
-    IAaveOracle
-} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
+import {IPoolAddressesProvider} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
+import {IAaveOracle} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
 
-import {
-    IUniswapV2Factory
-} from "@uniswap/v2-core/contracts/interfaces/IUniswapV2Factory.sol";
+import {IUniswapV2Factory} from "@uniswap/v2-core/contracts/interfaces/IUniswapV2Factory.sol";
 
 // Core contracts
-import {KSKD} from "../KSKD.sol";
-import {Basket4626} from "../utils/Basket4626.sol";
+import {KSKD} from "src/KSKD.sol";
+import {Basket4626} from "src/utils/Basket4626.sol";
 
 // DAO contracts
-import {KaskadStrategy} from "../dao/KaskadStrategy.sol";
-import {KaskadGovernor} from "../dao/KaskadGovernor.sol";
-import {KSKDEmissionVault} from "../dao/KSKDEmissionVault.sol";
-import {EmissionManager} from "../dao/EmissionManager.sol";
-import {KaskadActivityTracker} from "../dao/KaskadActivityTracker.sol";
+import {KaskadStrategy} from "src/dao/KaskadStrategy.sol";
+import {KaskadGovernor} from "src/dao/KaskadGovernor.sol";
+import {KSKDEmissionVault} from "src/dao/KSKDEmissionVault.sol";
+import {EmissionManager} from "src/dao/EmissionManager.sol";
+import {KaskadActivityTracker} from "src/dao/KaskadActivityTracker.sol";
 
 // Pool contracts
-import {StKSKDVault} from "../pools/StKSKDVault.sol";
-import {GrowthPool} from "../pools/GrowthPool.sol";
+import {StKSKDVault} from "src/pools/StKSKDVault.sol";
+import {GrowthPool} from "src/pools/GrowthPool.sol";
 
 // Vesting
-import {CommunityRoundVesting} from "../vesting/CommunityRoundVesting.sol";
-import {TeamVesting} from "../vesting/TeamVesting.sol";
+import {CommunityRoundVesting} from "src/vesting/CommunityRoundVesting.sol";
+import {TeamVesting} from "src/vesting/TeamVesting.sol";
 
 // Utils
-import {SupplyAdjustment} from "../utils/SupplyAdjustment.sol";
-import {KaskadRewardsController} from "../KaskadRewardsController.sol";
+import {SupplyAdjustment} from "src/utils/SupplyAdjustment.sol";
+import {KaskadRewardsController} from "src/KaskadRewardsController.sol";
 
 // Revenue
-import {DaoRevenueSplitter} from "../revenue-splitter/DaoRevenueSplitter.sol";
+import {DaoRevenueSplitter} from "src/revenue-splitter/DaoRevenueSplitter.sol";
 
 /// @title OneTimeDeployer
 /// @notice Single-use deployer contract that sets up entire Kaskad tokenomics in constructor
@@ -73,10 +67,11 @@ contract OneTimeDeployer {
     struct DeployConfig {
         IPoolAddressesProvider poolProvider;
         address oracle;
-        address teamMultisig;  // Admin for all contracts
-        address treasury;      // DAO treasury wallet
+        address teamMultisig; // Admin for all contracts
+        address treasury; // DAO treasury wallet
         address ecosystemTreasury;
         address coreFundingWallet;
+        uint256 epochStartTimestamp; // Shared epoch start for all contracts
         IUniswapV2Factory uniswapFactory; // address(0) for local without pairs
         address[] protocolAssets;
     }
@@ -105,7 +100,7 @@ contract OneTimeDeployer {
         _deployDao(config);
         _deployRewards(config);
         _deployGrowth(config);
-        _wireContracts();
+        _wireContracts(config);
         _finalize(config);
 
         emit DeploymentComplete(core.teamMultisig, dao.governor, core.kskd);
@@ -126,14 +121,16 @@ contract OneTimeDeployer {
             )
         );
 
-        core.emissionVault = address(new KSKDEmissionVault());
+        core.emissionVault = address(
+            new KSKDEmissionVault(config.epochStartTimestamp)
+        );
     }
 
     function _deployToken(DeployConfig memory config) internal {
         // Predict TeamVesting address (will be created after communityVesting)
         // Current nonce + 5 contracts: KSKD, StKSKDVault, SupplyAdjustment, CommunityVesting, TeamVesting
         address predictedTeamVesting = _computeCreateAddress(address(this), 5);
-        
+
         core.kskd = address(
             new KSKD(
                 "Kaskad",
@@ -146,30 +143,35 @@ contract OneTimeDeployer {
         );
 
         core.stKskdVault = address(
-            new StKSKDVault(KSKD(core.kskd), "Staked KSKD", "stKSKD")
-        );
-
-        core.supplyAdjustment = address(
-            new SupplyAdjustment(
+            new StKSKDVault(
                 KSKD(core.kskd),
-                IAaveOracle(config.oracle),
-                Basket4626(core.basket)
+                "Staked KSKD",
+                "stKSKD",
+                config.teamMultisig
             )
         );
+
+        core.supplyAdjustment = address(new SupplyAdjustment());
 
         dao.communityVesting = address(
             new CommunityRoundVesting(IERC20(core.kskd), core.teamMultisig)
         );
-        
+
         dao.teamVesting = address(
             new TeamVesting(IERC20(core.kskd), core.teamMultisig)
         );
-        
-        require(dao.teamVesting == predictedTeamVesting, "TeamVesting address mismatch");
+
+        require(
+            dao.teamVesting == predictedTeamVesting,
+            "TeamVesting address mismatch"
+        );
     }
-    
+
     /// @dev Compute CREATE address for this contract at given nonce offset
-    function _computeCreateAddress(address deployer, uint256 nonceOffset) internal view returns (address) {
+    function _computeCreateAddress(
+        address deployer,
+        uint256 nonceOffset
+    ) internal view returns (address) {
         // Get current contract's nonce (increments with each new contract creation)
         // In constructor, nonce starts at 1 and increments
         // After _deployCore: nonce = 3 (basket + emissionVault + 1 initial)
@@ -177,20 +179,58 @@ contract OneTimeDeployer {
         // We need: KSKD(3), StKSKD(4), SupplyAdj(5), CommunityVesting(6), TeamVesting(7)
         // But nonceOffset is relative to start of _deployToken
         uint256 nonce = 3 + nonceOffset - 1; // -1 because CREATE uses nonce before increment
-        
+
         // RLP encode: if nonce < 0x80, it's encoded directly
         if (nonce <= 0x7f) {
-            return address(uint160(uint256(keccak256(abi.encodePacked(
-                bytes1(0xd6), bytes1(0x94), deployer, bytes1(uint8(nonce))
-            )))));
+            return
+                address(
+                    uint160(
+                        uint256(
+                            keccak256(
+                                abi.encodePacked(
+                                    bytes1(0xd6),
+                                    bytes1(0x94),
+                                    deployer,
+                                    bytes1(uint8(nonce))
+                                )
+                            )
+                        )
+                    )
+                );
         } else if (nonce <= 0xff) {
-            return address(uint160(uint256(keccak256(abi.encodePacked(
-                bytes1(0xd7), bytes1(0x94), deployer, bytes1(0x81), bytes1(uint8(nonce))
-            )))));
+            return
+                address(
+                    uint160(
+                        uint256(
+                            keccak256(
+                                abi.encodePacked(
+                                    bytes1(0xd7),
+                                    bytes1(0x94),
+                                    deployer,
+                                    bytes1(0x81),
+                                    bytes1(uint8(nonce))
+                                )
+                            )
+                        )
+                    )
+                );
         } else {
-            return address(uint160(uint256(keccak256(abi.encodePacked(
-                bytes1(0xd8), bytes1(0x94), deployer, bytes1(0x82), bytes2(uint16(nonce))
-            )))));
+            return
+                address(
+                    uint160(
+                        uint256(
+                            keccak256(
+                                abi.encodePacked(
+                                    bytes1(0xd8),
+                                    bytes1(0x94),
+                                    deployer,
+                                    bytes1(0x82),
+                                    bytes2(uint16(nonce))
+                                )
+                            )
+                        )
+                    )
+                );
         }
     }
 
@@ -200,12 +240,17 @@ contract OneTimeDeployer {
                 IERC20(core.basket),
                 KSKD(core.kskd),
                 config.poolProvider,
-                core.teamMultisig
+                core.teamMultisig,
+                config.epochStartTimestamp
             )
         );
 
         dao.governor = address(
-            new KaskadGovernor(KaskadStrategy(dao.strategy), core.teamMultisig)
+            new KaskadGovernor(
+                KaskadStrategy(dao.strategy),
+                core.teamMultisig,
+                config.epochStartTimestamp
+            )
         );
     }
 
@@ -215,7 +260,8 @@ contract OneTimeDeployer {
                 core.teamMultisig,
                 KSKDEmissionVault(core.emissionVault),
                 dao.strategy,
-                core.kskd
+                core.kskd,
+                config.epochStartTimestamp
             )
         );
 
@@ -224,15 +270,17 @@ contract OneTimeDeployer {
                 dao.emissionManager,
                 config.oracle,
                 dao.strategy,
-                dao.strategy,
-                core.kskd
+                core.kskd,
+                config.epochStartTimestamp,
+                config.teamMultisig
             )
         );
 
         dao.activityTracker = address(
             new KaskadActivityTracker(
                 KaskadStrategy(dao.strategy),
-                KaskadRewardsController(dao.rewardsController)
+                KaskadRewardsController(dao.rewardsController),
+                config.epochStartTimestamp
             )
         );
     }
@@ -245,9 +293,11 @@ contract OneTimeDeployer {
             new GrowthPool(
                 IERC20(core.kskd),
                 dao.strategy,
+                dao.activityTracker,
                 dao.rewardsController,
                 dao.communityVesting,
-                growthBudget
+                growthBudget,
+                config.epochStartTimestamp
             )
         );
 
@@ -264,7 +314,7 @@ contract OneTimeDeployer {
         );
     }
 
-    function _wireContracts() internal {
+    function _wireContracts(DeployConfig memory config) internal {
         // EmissionVault
         KSKDEmissionVault(core.emissionVault).initialize(
             IERC20(core.kskd),
@@ -278,7 +328,12 @@ contract OneTimeDeployer {
         );
 
         // SupplyAdjustment (admin = multisig for governance control)
-        SupplyAdjustment(core.supplyAdjustment).initialize(core.teamMultisig);
+        SupplyAdjustment(core.supplyAdjustment).initialize(
+            KSKD(core.kskd),
+            IAaveOracle(config.oracle),
+            Basket4626(core.basket),
+            core.teamMultisig
+        );
 
         // CommunityVesting
         CommunityRoundVesting(dao.communityVesting).initialize(
@@ -287,7 +342,7 @@ contract OneTimeDeployer {
 
         // DaoSplitter
         DaoRevenueSplitter(growth.daoSplitter).initialize(dao.strategy);
-        
+
         // Governor → EmissionManager (for epoch hooks)
         KaskadGovernor(dao.governor).setEmissionManager(dao.emissionManager);
 

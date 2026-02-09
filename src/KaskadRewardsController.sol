@@ -1,47 +1,27 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {
-    RewardsDistributor
-} from "@aave-v3-origin/src/contracts/rewards/RewardsDistributor.sol";
-import {
-    IRewardsController
-} from "@aave-v3-origin/src/contracts/rewards/interfaces/IRewardsController.sol";
-import {
-    RewardsDataTypes
-} from "@aave-v3-origin/src/contracts/rewards/libraries/RewardsDataTypes.sol";
-import {
-    IAaveOracle
-} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
-import {
-    IScaledBalanceToken
-} from "@aave-v3-origin/src/contracts/interfaces/IScaledBalanceToken.sol";
+import {RewardsDistributor} from "@aave-v3-origin/src/contracts/rewards/RewardsDistributor.sol";
+import {IRewardsController} from "@aave-v3-origin/src/contracts/rewards/interfaces/IRewardsController.sol";
+import {RewardsDataTypes} from "@aave-v3-origin/src/contracts/rewards/libraries/RewardsDataTypes.sol";
+import {IAaveOracle} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
+import {IScaledBalanceToken} from "@aave-v3-origin/src/contracts/interfaces/IScaledBalanceToken.sol";
 import {IKaskadActivityTracker} from "./interfaces/IKaskadActivityTracker.sol";
 import {IKaskadStrategy} from "./interfaces/IKaskadStrategy.sol";
 import {IEmissionManager} from "./interfaces/IEmissionManager.sol";
 import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {
-    SafeERC20
-} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import {
-    ReentrancyGuard
-} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
-import {
-    Initializable
-} from "@openzeppelin/contracts/proxy/utils/Initializable.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
+import {Initializable} from "@openzeppelin/contracts/proxy/utils/Initializable.sol";
 import {EpochConfig} from "./config/kaskad/EpochConfig.sol";
-import {IEligibilityConfig} from "./interfaces/IEligibilityConfig.sol";
 
 interface IBurnable {
     function burn(uint256 amount) external;
 }
-import {
-    ITransferStrategyBase
-} from "@aave-v3-origin/src/contracts/rewards/interfaces/ITransferStrategyBase.sol";
-import {
-    AggregatorInterface
-} from "@aave-v3-origin/src/contracts/dependencies/chainlink/AggregatorInterface.sol";
+import {ITransferStrategyBase} from "@aave-v3-origin/src/contracts/rewards/interfaces/ITransferStrategyBase.sol";
+import {AggregatorInterface} from "@aave-v3-origin/src/contracts/dependencies/chainlink/AggregatorInterface.sol";
 import {Errors} from "./utils/Errors.sol";
 
 contract KaskadRewardsController is
@@ -49,6 +29,7 @@ contract KaskadRewardsController is
     RewardsDistributor,
     IRewardsController,
     ReentrancyGuard,
+    Pausable,
     Errors,
     EpochConfig
 {
@@ -57,17 +38,19 @@ contract KaskadRewardsController is
     IAaveOracle public immutable ORACLE;
     IKaskadStrategy public immutable STRATEGY;
     IBurnable public immutable KSKD_TOKEN;
+    address public immutable PAUSER;
 
     IKaskadActivityTracker public activityTracker;
-
-    IEligibilityConfig public ELIGIBILITY_CONFIG;
 
     // epoch => reward => undistributed amount
     mapping(uint256 => mapping(address => uint256))
         public undistributedPerEpoch;
 
-    // epoch => reward => recycled
+    // epoch => reward => recycled (has been processed)
     mapping(uint256 => mapping(address => bool)) public epochRecycled;
+
+    // epoch => reward => recycled amount (from previous epoch's undistributed)
+    mapping(uint256 => mapping(address => uint256)) public recycledForEpoch;
 
     event UndistributedAccumulated(
         uint256 indexed epoch,
@@ -92,6 +75,7 @@ contract KaskadRewardsController is
     error OracleZeroAddress();
     error ActivityTrackerUnauthorized();
     error ActivityTrackerZeroAddress();
+    error EmissionAdminUnauthorized();
 
     modifier onlyActivityTracker() {
         if (msg.sender != address(activityTracker)) {
@@ -100,21 +84,35 @@ contract KaskadRewardsController is
         _;
     }
 
+    modifier onlyEmissionAdmin() {
+        if (msg.sender != EMISSION_MANAGER) {
+            revert EmissionAdminUnauthorized();
+        }
+        _;
+    }
+
+    modifier canPause() {
+        if (msg.sender != PAUSER) {
+            revert EmissionAdminUnauthorized();
+        }
+        _;
+    }
+
     constructor(
         address emissionManager,
         address oracle,
-        address eligibilityConfig,
         address strategy,
-        address kskdToken
-    ) RewardsDistributor(emissionManager) {
+        address kskdToken,
+        uint256 epochStartTimestamp,
+        address pauser
+    ) RewardsDistributor(emissionManager) EpochConfig(epochStartTimestamp) {
         if (oracle == address(0)) revert OracleZeroAddress();
-        if (eligibilityConfig == address(0)) revert OracleZeroAddress();
         if (strategy == address(0)) revert OracleZeroAddress();
         if (kskdToken == address(0)) revert OracleZeroAddress();
         ORACLE = IAaveOracle(oracle);
-        ELIGIBILITY_CONFIG = IEligibilityConfig(eligibilityConfig);
         STRATEGY = IKaskadStrategy(strategy);
         KSKD_TOKEN = IBurnable(kskdToken);
+        PAUSER = pauser;
     }
 
     /// @notice Initialize with activity tracker (one-time)
@@ -126,14 +124,50 @@ contract KaskadRewardsController is
         emit ActivityTrackerSet(tracker);
     }
 
-    /// @notice Auto-distribute epoch emission if needed
+    /// @notice Auto-distribute epoch emission if needed and recycle previous epoch
     /// @dev Called before claims to ensure rewards are funded
     function _maybeDistributePreviousEpoch() internal {
         uint256 currentEpoch = current();
         if (currentEpoch == 0) return;
 
         uint256 prevEpoch = currentEpoch - 1;
+
+        // Auto-recycle previous epoch's undistributed (if not already done)
+        _autoRecycleEpoch(prevEpoch);
+
         IEmissionManager(EMISSION_MANAGER).maybeDistributeEpoch(prevEpoch);
+    }
+
+    /// @notice Internal function to auto-recycle undistributed from a finished epoch
+    /// @param epoch The epoch to recycle
+    function _autoRecycleEpoch(uint256 epoch) internal {
+        address reward = address(KSKD_TOKEN);
+
+        // Skip if already recycled or nothing to recycle
+        if (epochRecycled[epoch][reward]) return;
+
+        uint256 undistributed = undistributedPerEpoch[epoch][reward];
+        if (undistributed == 0) {
+            epochRecycled[epoch][reward] = true;
+            return;
+        }
+
+        epochRecycled[epoch][reward] = true;
+
+        uint16 toNextEpochBps = STRATEGY.undistributedToNextEpochBps();
+        uint256 toNextEpoch = (undistributed * toNextEpochBps) / 10000;
+        uint256 toBurn = undistributed - toNextEpoch;
+
+        if (toNextEpoch > 0) {
+            recycledForEpoch[epoch + 1][reward] += toNextEpoch;
+        }
+
+        // Burn the rest
+        if (toBurn > 0) {
+            KSKD_TOKEN.burn(toBurn);
+        }
+
+        emit UndistributedRecycled(epoch, reward, toNextEpoch, toBurn);
     }
 
     function getAssetAvailableRewardsCount(
@@ -277,15 +311,26 @@ contract KaskadRewardsController is
         epochRecycled[epoch][reward] = true;
 
         uint16 toNextEpochBps = STRATEGY.undistributedToNextEpochBps();
-
         uint256 toNextEpoch = (undistributed * toNextEpochBps) / 10000;
         uint256 toBurn = undistributed - toNextEpoch;
+
+        if (toNextEpoch > 0) {
+            recycledForEpoch[epoch + 1][reward] += toNextEpoch;
+        }
 
         if (toBurn > 0) {
             KSKD_TOKEN.burn(toBurn);
         }
 
         emit UndistributedRecycled(epoch, reward, toNextEpoch, toBurn);
+    }
+
+    /// @notice Get recycled amount for an epoch and reward
+    function getRecycledForEpoch(
+        uint256 epoch,
+        address reward
+    ) external view returns (uint256) {
+        return recycledForEpoch[epoch][reward];
     }
 
     /// @notice Get undistributed amount for an epoch and reward
@@ -321,7 +366,7 @@ contract KaskadRewardsController is
         uint256 amount,
         address to,
         address reward
-    ) external override returns (uint256) {
+    ) external override whenNotPaused returns (uint256) {
         if (to == address(0)) revert InvalidToAddress();
         _maybeDistributePreviousEpoch();
         if (address(activityTracker) != address(0)) {
@@ -335,7 +380,7 @@ contract KaskadRewardsController is
         address[] calldata assets,
         uint256 amount,
         address reward
-    ) external override returns (uint256) {
+    ) external override whenNotPaused returns (uint256) {
         _maybeDistributePreviousEpoch();
         if (address(activityTracker) != address(0)) {
             activityTracker.closeUserEpochs(assets, msg.sender);
@@ -354,7 +399,12 @@ contract KaskadRewardsController is
     function claimAllRewards(
         address[] calldata assets,
         address to
-    ) external override returns (address[] memory, uint256[] memory) {
+    )
+        external
+        override
+        whenNotPaused
+        returns (address[] memory, uint256[] memory)
+    {
         if (to == address(0)) revert InvalidToAddress();
         _maybeDistributePreviousEpoch();
         if (address(activityTracker) != address(0)) {
@@ -365,7 +415,12 @@ contract KaskadRewardsController is
 
     function claimAllRewardsToSelf(
         address[] calldata assets
-    ) external override returns (address[] memory, uint256[] memory) {
+    )
+        external
+        override
+        whenNotPaused
+        returns (address[] memory, uint256[] memory)
+    {
         _maybeDistributePreviousEpoch();
         if (address(activityTracker) != address(0)) {
             activityTracker.closeUserEpochs(assets, msg.sender);
@@ -566,5 +621,17 @@ contract KaskadRewardsController is
         address
     ) external pure override returns (address[] memory, uint256[] memory) {
         revert("Not supported");
+    }
+
+    // ============ Emergency Pause ============
+
+    /// @notice Pause reward claims
+    function pause() external canPause {
+        _pause();
+    }
+
+    /// @notice Unpause operations
+    function unpause() external canPause {
+        _unpause();
     }
 }

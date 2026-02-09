@@ -4,30 +4,14 @@ pragma solidity ^0.8.24;
 import {Script, console} from "forge-std/Script.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IPool} from "@aave-v3-origin/src/contracts/interfaces/IPool.sol";
-import {
-    IAaveOracle
-} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
-import {
-    IPoolAddressesProvider
-} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
-import {
-    DataTypes
-} from "@aave-v3-origin/src/contracts/protocol/libraries/types/DataTypes.sol";
-import {
-    IAaveIncentivesController
-} from "@aave-v3-origin/src/contracts/interfaces/IAaveIncentivesController.sol";
-import {
-    IncentivizedERC20
-} from "@aave-v3-origin/src/contracts/protocol/tokenization/base/IncentivizedERC20.sol";
-import {
-    IUniswapV2Factory
-} from "@uniswap/v2-core/contracts/interfaces/IUniswapV2Factory.sol";
-import {
-    IUniswapV2Router02
-} from "@uniswap/v2-periphery/contracts/interfaces/IUniswapV2Router02.sol";
-import {
-    IUniswapV2Pair
-} from "@uniswap/v2-core/contracts/interfaces/IUniswapV2Pair.sol";
+import {IAaveOracle} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
+import {IPoolAddressesProvider} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
+import {DataTypes} from "@aave-v3-origin/src/contracts/protocol/libraries/types/DataTypes.sol";
+import {IAaveIncentivesController} from "@aave-v3-origin/src/contracts/interfaces/IAaveIncentivesController.sol";
+import {IncentivizedERC20} from "@aave-v3-origin/src/contracts/protocol/tokenization/base/IncentivizedERC20.sol";
+import {IUniswapV2Factory} from "@uniswap/v2-core/contracts/interfaces/IUniswapV2Factory.sol";
+import {IUniswapV2Router02} from "@uniswap/v2-periphery/contracts/interfaces/IUniswapV2Router02.sol";
+import {IUniswapV2Pair} from "@uniswap/v2-core/contracts/interfaces/IUniswapV2Pair.sol";
 
 import {Environment} from "./utils/Environment.sol";
 import {UniswapV2Deployer} from "./utils/UniswapV2Deployer.sol";
@@ -96,57 +80,124 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
     uint256 public snapshotPositions;
     uint256 public snapshotEpochs;
 
-    /// @notice Entry point - run full local setup
-    function run() external {
+    // ============ Modular Entry Points ============
+    // Each can be called separately from local.sh to ensure proper timestamp handling
+
+    /// @notice Phase 1: Setup rewards (prices, connect, configure)
+    function runSetupRewards() external {
         deployerKey = vm.envUint("DEPLOYER_KEY");
         deployer = vm.addr(deployerKey);
+        _loadDeployedContracts();
 
+        vm.startBroadcast(deployerKey);
+        _setupPrices();
+        _connectRewardsToAave();
+        _configureRewardDistribution();
+        vm.stopBroadcast();
+
+        console.log("=== Setup Rewards Complete ===");
+    }
+
+    /// @notice Phase 2: Deploy UniswapV2 and create KSKD pairs
+    function runDeployUniswap() external {
+        deployerKey = vm.envUint("DEPLOYER_KEY");
+        deployer = vm.addr(deployerKey);
+        _loadDeployedContracts();
+
+        vm.startBroadcast(deployerKey);
+        _deployUniswapV2();
+        _createKskdPairs();
+        vm.stopBroadcast();
+
+        console.log("=== Deploy Uniswap Complete ===");
+    }
+
+    /// @notice Phase 3: Create user positions (advances time by 1 epoch first)
+    function runCreatePositions() external {
+        deployerKey = vm.envUint("DEPLOYER_KEY");
+        deployer = vm.addr(deployerKey);
+        _loadDeployedContracts();
+        _setupUsers();
+
+        // Advance time by 1 epoch BEFORE creating positions
+        // This ensures currentEpoch > 0 so snapshots can be created
+        vm.startBroadcast(deployerKey);
+        _advanceTime(EPOCH_DURATION);
+        _createPositions();
+        vm.stopBroadcast();
+
+        console.log("=== Create Positions Complete ===");
+    }
+
+    /// @notice Phase 4: Simulate epochs with time advancement
+    function runSimulateEpochs() external {
+        deployerKey = vm.envUint("DEPLOYER_KEY");
+        deployer = vm.addr(deployerKey);
         _loadDeployedContracts();
         _setupUsers();
 
         vm.startBroadcast(deployerKey);
-
-        // Phase 0: Setup prices in MockPriceOracle
-        _setupPrices();
-
-        // Phase 0.5: Connect KaskadRewardsController to Aave aTokens
-        _connectRewardsToAave();
-        
-        // Phase 0.6: Configure reward distribution for assets
-        _configureRewardDistribution();
-
-        // Phase 1: Deploy UniV2
-        _deployUniswapV2();
-
-        // Phase 2: Create KSKD pairs and add liquidity
-        _createKskdPairs();
-
-        vm.stopBroadcast();
-
-        // Snapshot 1: Protocol ready (before positions)
-        snapshotReady = _createSnapshot("ready");
-        console.log("Snapshot 'ready':", snapshotReady);
-
-        vm.startBroadcast(deployerKey);
-
-        // Phase 3: Create user positions (stochastic)
-        _createPositions();
-
-        console.log("Positions done");
-
-        // Phase 4: Simulate epochs
         _simulateEpochs();
-
-        console.log("Epochs done");
-
         vm.stopBroadcast();
 
-        // Create snapshots after stopping broadcast
+        console.log("=== Simulate Epochs Complete ===");
+    }
+
+    /// @notice Phase 5: Write deployment report
+    function runWriteReport() external {
+        deployerKey = vm.envUint("DEPLOYER_KEY");
+        deployer = vm.addr(deployerKey);
+        _loadDeployedContracts();
+
         snapshotReady = snapshotCounter++;
         snapshotPositions = snapshotCounter++;
         snapshotEpochs = snapshotCounter++;
 
-        // Phase 5: Save snapshot info (no broadcast needed - just file write)
+        _saveReport();
+        console.log("=== Write Report Complete ===");
+    }
+
+    /// @notice Full run (legacy) - available but calls modular functions
+    function run() external {
+        deployerKey = vm.envUint("DEPLOYER_KEY");
+        deployer = vm.addr(deployerKey);
+        _loadDeployedContracts();
+        _setupUsers();
+
+        // Phase 1: Setup rewards
+        vm.startBroadcast(deployerKey);
+        _setupPrices();
+        _connectRewardsToAave();
+        _configureRewardDistribution();
+        vm.stopBroadcast();
+
+        // Phase 2: Deploy UniswapV2 (separate broadcast for timestamp isolation)
+        vm.startBroadcast(deployerKey);
+        _deployUniswapV2();
+        _createKskdPairs();
+        vm.stopBroadcast();
+
+        // Snapshot: Protocol ready
+        snapshotReady = _createSnapshot("ready");
+        console.log("Snapshot 'ready':", snapshotReady);
+
+        // Phase 3: Create positions (with time advance)
+        vm.startBroadcast(deployerKey);
+        _advanceTime(EPOCH_DURATION);
+        _createPositions();
+        vm.stopBroadcast();
+        console.log("Positions done");
+
+        // Phase 4: Simulate epochs
+        vm.startBroadcast(deployerKey);
+        _simulateEpochs();
+        vm.stopBroadcast();
+        console.log("Epochs done");
+
+        // Phase 5: Write report
+        snapshotReady = snapshotCounter++;
+        snapshotPositions = snapshotCounter++;
+        snapshotEpochs = snapshotCounter++;
         _saveReport();
 
         console.log("\n=== Local Deploy Complete ===");
@@ -277,29 +328,29 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
 
         console.log("Aave incentives connected to KaskadRewardsController");
     }
-    
+
     function _configureRewardDistribution() internal {
         console.log("\n--- Configuring reward distribution ---");
-        
+
         if (emissionManager == address(0)) {
             console.log("EmissionManager not found, skipping");
             return;
         }
-        
+
         IPool pool = IPool(poolProxy);
         string[] memory symbols = getTokenSymbols();
-        
+
         address[] memory assets = new address[](symbols.length * 2);
         uint256 count = 0;
-        
+
         for (uint256 i = 0; i < symbols.length; i++) {
             TokenConfig memory tokenConfig = getTokenConfig(symbols[i]);
             if (tokenConfig.tokenAddress == address(0)) continue;
-            
+
             DataTypes.ReserveDataLegacy memory data = pool.getReserveData(
                 tokenConfig.tokenAddress
             );
-            
+
             if (data.aTokenAddress != address(0)) {
                 assets[count++] = data.aTokenAddress;
             }
@@ -307,18 +358,22 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
                 assets[count++] = data.variableDebtTokenAddress;
             }
         }
-        
+
         address[] memory finalAssets = new address[](count);
         for (uint256 i = 0; i < count; i++) {
             finalAssets[i] = assets[i];
         }
-        
+
         if (count > 0) {
             EmissionManager(emissionManager).configureAssets(finalAssets);
             console.log("  Configured", count, "assets for KSKD rewards");
-            
-            // Distribute epoch 0 emission to fund RewardsController
-            EmissionManager(emissionManager).distributeEpochEmission(0);
+
+            // FIX C-18: Grant DISTRIBUTOR_ROLE to deployer, then distribute
+            EmissionManager(emissionManager).grantRole(
+                EmissionManager(emissionManager).DISTRIBUTOR_ROLE(),
+                deployer
+            );
+            EmissionManager(emissionManager).maybeDistributeEpoch(0);
             console.log("  Distributed epoch 0 emission to RewardsController");
         }
     }
@@ -461,20 +516,26 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
     function _addDeployerLiquidity() internal {
         console.log("\n--- Adding deployer liquidity for all assets ---");
         string[] memory symbols = getTokenSymbols();
-        
+
         for (uint256 i = 0; i < symbols.length; i++) {
             TokenConfig memory tokenConfig = getTokenConfig(symbols[i]);
             if (tokenConfig.tokenAddress == address(0)) continue;
-            
+
             uint256 price = _safeGetAssetPrice(tokenConfig.tokenAddress);
             if (price == 0) continue;
-            
+
             uint256 liquidityUsd = 5_000 * 1e8;
-            uint256 amount = (liquidityUsd * (10 ** tokenConfig.decimals)) / price;
-            
+            uint256 amount = (liquidityUsd * (10 ** tokenConfig.decimals)) /
+                price;
+
             IMintable(tokenConfig.tokenAddress).mint(deployer, amount);
             IERC20(tokenConfig.tokenAddress).approve(poolProxy, amount);
-            IPool(poolProxy).supply(tokenConfig.tokenAddress, amount, deployer, 0);
+            IPool(poolProxy).supply(
+                tokenConfig.tokenAddress,
+                amount,
+                deployer,
+                0
+            );
             console.log("  Added liquidity for", symbols[i]);
         }
     }
@@ -482,27 +543,38 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
     function _createHighUtilization() internal {
         console.log("\n--- Creating high utilization (40-50%) ---");
         string[] memory symbols = getTokenSymbols();
-        
+
         for (uint256 i = 0; i < symbols.length; i++) {
             TokenConfig memory tokenConfig = getTokenConfig(symbols[i]);
             if (tokenConfig.tokenAddress == address(0)) continue;
-            
-            address aToken = IPool(poolProxy).getReserveData(tokenConfig.tokenAddress).aTokenAddress;
+
+            address aToken = IPool(poolProxy)
+                .getReserveData(tokenConfig.tokenAddress)
+                .aTokenAddress;
             if (aToken == address(0)) continue;
-            
-            uint256 totalLiquidity = IERC20(tokenConfig.tokenAddress).balanceOf(aToken);
+
+            uint256 totalLiquidity = IERC20(tokenConfig.tokenAddress).balanceOf(
+                aToken
+            );
             if (totalLiquidity == 0) continue;
-            
-            (,,,,,uint256 healthFactor) = IPool(poolProxy).getUserAccountData(deployer);
+
+            (, , , , , uint256 healthFactor) = IPool(poolProxy)
+                .getUserAccountData(deployer);
             if (healthFactor < 1.5e18) {
                 console.log("  Skipping borrow - health factor too low");
                 continue;
             }
-            
+
             uint256 borrowAmount = (totalLiquidity * 30) / 100;
             if (borrowAmount == 0) continue;
-            
-            IPool(poolProxy).borrow(tokenConfig.tokenAddress, borrowAmount, 2, 0, deployer);
+
+            IPool(poolProxy).borrow(
+                tokenConfig.tokenAddress,
+                borrowAmount,
+                2,
+                0,
+                deployer
+            );
             console.log("  Borrowed 30% of", symbols[i]);
         }
     }
@@ -619,8 +691,10 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
             console.log("  Borrow skipped (too small):", amount);
             return;
         }
-        
-        (,,,,,uint256 healthFactor) = IPool(poolProxy).getUserAccountData(user);
+
+        (, , , , , uint256 healthFactor) = IPool(poolProxy).getUserAccountData(
+            user
+        );
         if (healthFactor < 1.5e18) {
             console.log("  Borrow skipped (health factor too low)");
             return;
@@ -799,7 +873,9 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
 
         if (borrowAmount < 1e6) return;
 
-        (,,,,,uint256 healthFactor) = IPool(poolProxy).getUserAccountData(user);
+        (, , , , , uint256 healthFactor) = IPool(poolProxy).getUserAccountData(
+            user
+        );
         if (healthFactor < 1.5e18) return;
 
         vm.stopBroadcast();
@@ -815,9 +891,9 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
         if (currentEpoch <= 1) return;
 
         uint256 voteEpoch = currentEpoch - 1;
-        
+
         if (KaskadGovernor(governor).epochFinalized(voteEpoch)) return;
-        
+
         uint256 epochEnd = KaskadGovernor(governor).end(voteEpoch);
         uint256 votingWindowEnd = epochEnd + 7 days;
 
@@ -825,7 +901,7 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
         if (block.timestamp < epochEnd) {
             _advanceTimeTo(epochEnd + 1);
         }
-        
+
         // Only vote if still in voting window
         if (block.timestamp <= votingWindowEnd) {
             _usersVote(voteEpoch);
@@ -835,25 +911,31 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
         if (block.timestamp <= votingWindowEnd) {
             _advanceTimeTo(votingWindowEnd + 1);
         }
-        
+
         KaskadGovernor(governor).finalizeEpoch(voteEpoch);
         console.log("  Epoch", voteEpoch, "finalized");
     }
 
     function _usersVote(uint256 voteEpoch) internal {
-        DecisionParams.Decision decision = DecisionParams.Decision.TVL_MIN_SUPPLY_USD;
+        DecisionParams.Decision decision = DecisionParams
+            .Decision
+            .TVL_MIN_SUPPLY_USD;
         IKaskadStrategy strat = KaskadGovernor(governor).strategy();
-        
+
         for (uint256 u = 0; u < users.length; u++) {
-            bool alreadyVoted = KaskadGovernor(governor).hasVoted(voteEpoch, users[u], decision);
+            bool alreadyVoted = KaskadGovernor(governor).hasVoted(
+                voteEpoch,
+                users[u],
+                decision
+            );
             if (alreadyVoted) continue;
-            
+
             uint256 weight = strat.votingWeight(users[u]);
             if (weight == 0) continue;
-            
+
             // TVL_MIN_SUPPLY_USD range: 85-115
             uint16 voteValue = uint16(90 + (u % 6) * 4); // 90, 94, 98, 102, 106, 110
-            
+
             vm.stopBroadcast();
             vm.startPrank(users[u]);
             KaskadGovernor(governor).vote(decision, voteValue);

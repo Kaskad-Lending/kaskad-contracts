@@ -1,65 +1,40 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
-import {IDecisionExecutor} from "./IDecisionExecutor.sol";
-interface IKaskadStrategy is IDecisionExecutor {
+
+import {DecisionParams} from "../utils/DecisionParams.sol";
+
+interface IKaskadStrategy {
     struct UserEpochState {
         uint256 epochId;
         uint256 supplierBase;
         uint256 borrowerBase;
-        // Timestamps - when user became eligible (0 = not eligible)
         uint64 supplierEligibleSince;
         uint64 borrowerEligibleSince;
-        // Current eligibility flags (for voting weight)
+        uint64 lastSyncTimestamp;
         bool supplierEligible;
         bool borrowerEligible;
     }
 
-    error StrategyZeroAddress();
-    error StrategyZeroAmount();
-    error StrategyInvalidRange();
-    error StrategyInvalidLambda();
-    error StrategyNotGovernor();
-    error StrategyEpochNotFinalized();
-    error StrategyInsufficientStake();
-    error StrategyUnauthorizedReserve();
-    error StrategyManualDepositsDisabled();
-    error StrategyDecisionNotSupported();
+    // --- Mutative ---
+    function applyDecision(
+        DecisionParams.Decision decision,
+        uint16 valueBps
+    ) external;
 
-    event Staked(address indexed user, uint256 amount);
-    event Unstaked(address indexed user, uint256 amount);
-    event RewardsRecorded(uint256 indexed epoch, uint256 amount);
-    event BurnExecuted(uint256 indexed epoch, uint256 amount);
-    event CoefficientsUpdated(
-        uint256 lambdaTvl,
-        uint256 lambdaStake,
-        uint256 phi
-    );
-    event VoteNotified(address indexed user, uint256 totalVotes);
-    event SupplierDepositThresholdUpdated(uint256 minUsd);
-    event SupplierUptimeThresholdUpdated(uint16 minBps);
-    event BorrowerLtvThresholdUpdated(uint16 minBps);
-    event BorrowerUptimeThresholdUpdated(uint16 minBps);
-    event ReservesRefreshed(address[] reserves);
-    event ParticipationSynced(
-        address indexed user,
-        uint256 indexed epoch,
-        uint256 collateralBase,
-        uint256 debtBase
-    );
-    event EmissionSplitUpdated(uint16 valueBps);
-    event CashflowToVotersShareUpdated(uint16 valueBps);
-    event SupplyAdjustmentShareUpdated(uint16 valueBps);
-    event CoreFundingShareUpdated(uint16 valueBps);
-    event MilestoneSplitUpdated(uint16 valueBps);
-    event UndistributedSplitUpdated(uint16 valueBps);
+    function syncParticipation(address user) external;
 
-    function votingWeight(address account) external view returns (uint256);
+    function syncForVoting(address account) external;
 
     function notifyVote(address account) external;
 
-    function getUserEpochState(
-        address user
-    ) external view returns (UserEpochState memory);
+    function resetSupplierEligibility(address account) external;
+
+    function resetBorrowerEligibility(address account) external;
+
+    function setActivityTracker(address tracker) external;
+
+    // --- View (non-trivial / wraps internal logic) ---
+    function votingWeight(address account) external view returns (uint256);
 
     function isEligibleSupplier(
         address user,
@@ -70,6 +45,25 @@ interface IKaskadStrategy is IDecisionExecutor {
         address user,
         uint256 epoch
     ) external view returns (bool);
+
+    function getProtocolTVL() external view returns (uint256);
+
+    // --- Public state auto-getters (for callsite reference) ---
+    function userEpochState(
+        address user
+    )
+        external
+        view
+        returns (
+            uint256 epochId,
+            uint256 supplierBase,
+            uint256 borrowerBase,
+            uint64 supplierEligibleSince,
+            uint64 borrowerEligibleSince,
+            uint64 lastSyncTimestamp,
+            bool supplierEligible,
+            bool borrowerEligible
+        );
 
     function emissionSplitBps() external view returns (uint16);
 
@@ -83,16 +77,11 @@ interface IKaskadStrategy is IDecisionExecutor {
 
     function undistributedToNextEpochBps() external view returns (uint16);
 
-    function syncParticipation(address user) external;
+    function supplierUptimeThresholdBps() external view returns (uint16);
 
-    function getProtocolTVL() external view returns (uint256);
+    function borrowerUptimeThresholdBps() external view returns (uint16);
 
-    /// @notice Get the timestamp when user became supplier-eligible
-    function getSupplierEligibleSince(address user) external view returns (uint64);
+    function cachedTVL() external view returns (uint256);
 
-    /// @notice Get the timestamp when user became borrower-eligible
-    function getBorrowerEligibleSince(address user) external view returns (uint64);
-
-    /// @notice Get uptime thresholds for suppliers and borrowers
-    function getUptimeThresholds() external view returns (uint16 supplier, uint16 borrower);
+    function supplierDepositMinUsd() external view returns (uint256);
 }

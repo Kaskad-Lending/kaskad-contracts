@@ -6,6 +6,7 @@ interface IKaskadActivityTracker {
     struct UserRewards {
         uint64 lastClaimedEpoch;  // Last closed/claimed epoch
         uint128 userIndex;         // User's index at last claim
+        bool initialized;          // Whether user has been initialized for this asset/reward
     }
 
     event EpochClosed(
