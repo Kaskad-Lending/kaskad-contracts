@@ -24,14 +24,28 @@ contract StrategyWithCustomWeight is KaskadStrategy {
         IERC20 basketToken_,
         KSKD kskd_,
         IPoolAddressesProvider provider_,
-        address admin_
-    ) KaskadStrategy(basketToken_, kskd_, provider_, admin_) {}
+        address admin_,
+        uint256 epochStartTimestamp
+    )
+        KaskadStrategy(
+            basketToken_,
+            kskd_,
+            provider_,
+            admin_,
+            epochStartTimestamp
+        )
+    {}
 
-    function setVotingWeightFor(address account, uint256 weight) external onlyRole(DEFAULT_ADMIN_ROLE) {
+    function setVotingWeightFor(
+        address account,
+        uint256 weight
+    ) external onlyRole(DEFAULT_ADMIN_ROLE) {
         customWeight[account] = weight;
     }
 
-    function votingWeight(address account) external view override returns (uint256) {
+    function votingWeight(
+        address account
+    ) external view override returns (uint256) {
         return customWeight[account];
     }
 }
@@ -72,27 +86,36 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
             address(this),
             address(this)
         );
-        strategy = new StrategyWithCustomWeight(token18, kskd, provider, address(this));
-        governor = new KaskadGovernor(strategy, address(this));
+        strategy = new StrategyWithCustomWeight(
+            token18,
+            kskd,
+            provider,
+            address(this),
+            block.timestamp
+        );
+        governor = new KaskadGovernor(strategy, address(this), block.timestamp);
 
         rewards = new KaskadRewardsController(
             address(this),
             address(oracle),
             address(strategy),
-            address(strategy),
-            address(kskd)
+            address(kskd),
+            block.timestamp,
+            address(this)
         );
-        
+
         strategy.initialize(governor, address(0xBEEF));
 
-        tracker = new KaskadActivityTracker(strategy, rewards);
+        tracker = new KaskadActivityTracker(strategy, rewards, block.timestamp);
+        strategy.setActivityTracker(address(tracker));
         rewards.initialize(address(tracker));
 
         _configureRewards();
     }
 
     function _configureRewards() internal {
-        RewardsDataTypes.RewardsConfigInput[] memory config = new RewardsDataTypes.RewardsConfigInput[](1);
+        RewardsDataTypes.RewardsConfigInput[]
+            memory config = new RewardsDataTypes.RewardsConfigInput[](1);
         config[0] = RewardsDataTypes.RewardsConfigInput({
             emissionPerSecond: uint88(1e18),
             totalSupply: 1e18,
@@ -109,12 +132,7 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
         strategy.setVotingWeightFor(user1, 2);
         strategy.setVotingWeightFor(user2, 8);
 
-        vm.prank(address(this));
-        governor.updateBounds(
-            DecisionParams.Decision.TVL_MIN_SUPPLY_USD,
-            85,
-            115
-        );
+        // Bounds are set from constructor (85-115 for TVL_MIN_SUPPLY_USD)
 
         uint256 epochEnd = strategy.end(0);
         vm.warp(epochEnd + 1);
@@ -129,7 +147,10 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
 
         assertEq(results[0], 106);
         assertEq(
-            governor.epochDecision(0, DecisionParams.Decision.TVL_MIN_SUPPLY_USD),
+            governor.epochDecision(
+                0,
+                DecisionParams.Decision.TVL_MIN_SUPPLY_USD
+            ),
             106
         );
         assertEq(strategy.supplierDepositMinUsd(), uint256(106) * 1e8);
@@ -138,6 +159,7 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
     function testDecisionAppliesAndChangesEligibility() public {
         pool.setAccountData(user1, 90 * 1e8, 0, 0);
 
+        vm.prank(address(tracker));
         strategy.syncParticipation(user1);
         assertFalse(strategy.isEligibleSupplier(user1, 0));
 
@@ -145,12 +167,7 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
         strategy.setVotingWeightFor(user2, 1);
 
         uint256 epochEnd = strategy.end(0);
-        vm.prank(address(this));
-        governor.updateBounds(
-            DecisionParams.Decision.TVL_MIN_SUPPLY_USD,
-            85,
-            115
-        );
+        // Bounds are set from constructor (85-115 for TVL_MIN_SUPPLY_USD)
 
         vm.warp(epochEnd + 1);
         vm.prank(user1);
@@ -162,17 +179,29 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
         governor.finalizeEpoch(0);
         assertEq(strategy.supplierDepositMinUsd(), uint256(85) * 1e8);
 
+        vm.prank(address(tracker));
         strategy.syncParticipation(user1);
         vm.warp(strategy.end(1) + 1);
+        vm.prank(address(tracker));
         strategy.syncParticipation(user1);
         vm.warp(strategy.end(2) - 1);
+        vm.prank(address(tracker));
         strategy.syncParticipation(user1);
 
-        IKaskadStrategy.UserEpochState memory state = strategy.getUserEpochState(user1);
-        assertEq(state.epochId, 2);
-        assertTrue(state.supplierEligible);
+        (
+            uint256 epochId,
+            ,
+            ,
+            uint64 supplierEligibleSince,
+            ,
+            ,
+            bool supplierEligible,
+
+        ) = strategy.userEpochState(user1);
+        assertEq(epochId, 2);
+        assertTrue(supplierEligible);
         // With new timestamp-based eligibility, check eligibleSince is set
-        assertGt(state.supplierEligibleSince, 0);
+        assertGt(supplierEligibleSince, 0);
         assertTrue(strategy.isEligibleSupplier(user1, 2));
     }
 
@@ -183,7 +212,9 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
         uint256 epochEnd0 = strategy.end(0);
         vm.warp(epochEnd0 + 1);
 
+        vm.prank(address(tracker));
         strategy.syncParticipation(user1);
+        vm.prank(address(tracker));
         strategy.syncParticipation(user2);
 
         vm.warp(block.timestamp + 7 days);
@@ -207,7 +238,7 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
         tracker.closeUserEpochs(assets, user2);
 
         // Transfer enough KSKD to cover potential rewards
-        kskd.transfer(address(rewards), 500_000 ether);
+        kskd.transfer(address(rewards), 1_000_000 ether);
 
         vm.prank(user1);
         uint256 claimed1 = rewards.claimRewardsToSelf(
@@ -229,4 +260,3 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
         assertGt(rewards.getUndistributed(1, address(kskd)), 0);
     }
 }
-

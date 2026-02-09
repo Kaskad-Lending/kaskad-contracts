@@ -2,25 +2,15 @@
 pragma solidity ^0.8.24;
 
 import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
-import {
-    Initializable
-} from "@openzeppelin/contracts/proxy/utils/Initializable.sol";
+import {Initializable} from "@openzeppelin/contracts/proxy/utils/Initializable.sol";
 import {KSKDEmissionVault} from "./KSKDEmissionVault.sol";
 import {IEmissionManager} from "../interfaces/IEmissionManager.sol";
 import {IKaskadStrategy} from "../interfaces/IKaskadStrategy.sol";
 import {DecisionParams} from "../utils/DecisionParams.sol";
-import {
-    RewardsDataTypes
-} from "@aave-v3-origin/src/contracts/rewards/libraries/RewardsDataTypes.sol";
-import {
-    IRewardsController
-} from "@aave-v3-origin/src/contracts/rewards/interfaces/IRewardsController.sol";
-import {
-    ITransferStrategyBase
-} from "@aave-v3-origin/src/contracts/rewards/interfaces/ITransferStrategyBase.sol";
-import {
-    AggregatorInterface
-} from "@aave-v3-origin/src/contracts/dependencies/chainlink/AggregatorInterface.sol";
+import {RewardsDataTypes} from "@aave-v3-origin/src/contracts/rewards/libraries/RewardsDataTypes.sol";
+import {IRewardsController} from "@aave-v3-origin/src/contracts/rewards/interfaces/IRewardsController.sol";
+import {ITransferStrategyBase} from "@aave-v3-origin/src/contracts/rewards/interfaces/ITransferStrategyBase.sol";
+import {AggregatorInterface} from "@aave-v3-origin/src/contracts/dependencies/chainlink/AggregatorInterface.sol";
 import {EpochConfig} from "../config/kaskad/EpochConfig.sol";
 
 contract EmissionManager is
@@ -32,6 +22,8 @@ contract EmissionManager is
 {
     bytes32 public constant GOVERNOR_ROLE = keccak256("GOVERNOR_ROLE");
 
+    bytes32 public constant DISTRIBUTOR_ROLE = keccak256("DISTRIBUTOR_ROLE");
+
     address public rewardsController;
     KSKDEmissionVault public immutable vault;
     address public immutable kskdToken;
@@ -41,8 +33,9 @@ contract EmissionManager is
         address governor,
         KSKDEmissionVault vault_,
         address strategy_,
-        address kskdToken_
-    ) DecisionParams() {
+        address kskdToken_,
+        uint256 epochStartTimestamp
+    ) DecisionParams() EpochConfig(epochStartTimestamp) {
         if (governor == address(0)) {
             revert ZeroAddress();
         }
@@ -108,7 +101,7 @@ contract EmissionManager is
     }
 
     /// @notice Distribute epoch emission to RewardsController
-    function distributeEpochEmission(uint256 epoch) public {
+    function _distributeEpochEmission(uint256 epoch) internal {
         if (rewardsController == address(0)) revert ZeroAddress();
         uint256 totalEmission = vault.pullForEpoch(epoch, rewardsController);
 
@@ -124,11 +117,15 @@ contract EmissionManager is
     /// @return distributed True if distribution happened, false if already distributed
     function maybeDistributeEpoch(
         uint256 epoch
-    ) external returns (bool distributed) {
+    ) external onlyRole(DISTRIBUTOR_ROLE) returns (bool distributed) {
         if (vault.epochClaimed(epoch)) {
             return false;
         }
-        distributeEpochEmission(epoch);
+        // Skip epochs with zero emission (e.g., after epoch 34)
+        if (vault.epochEmission(epoch) == 0) {
+            return false;
+        }
+        _distributeEpochEmission(epoch);
         return true;
     }
 

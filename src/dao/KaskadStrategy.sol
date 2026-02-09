@@ -1,32 +1,19 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {
-    IERC20Detailed
-} from "@aave-v3-origin/src/contracts/dependencies/openzeppelin/contracts/IERC20Detailed.sol";
-import {
-    IPoolAddressesProvider
-} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
+import {IERC20Detailed} from "@aave-v3-origin/src/contracts/dependencies/openzeppelin/contracts/IERC20Detailed.sol";
+import {IPoolAddressesProvider} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
 import {IPool} from "@aave-v3-origin/src/contracts/interfaces/IPool.sol";
-import {
-    IAaveOracle
-} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
-import {
-    AaveProtocolDataProvider
-} from "@aave-v3-origin/src/contracts/helpers/AaveProtocolDataProvider.sol";
+import {IAaveOracle} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
+import {IPriceOracleSentinel} from "@aave-v3-origin/src/contracts/interfaces/IPriceOracleSentinel.sol";
+import {AaveProtocolDataProvider} from "@aave-v3-origin/src/contracts/helpers/AaveProtocolDataProvider.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {
-    SafeERC20
-} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import {
-    ReentrancyGuard
-} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
-import {
-    Initializable
-} from "@openzeppelin/contracts/proxy/utils/Initializable.sol";
+import {Initializable} from "@openzeppelin/contracts/proxy/utils/Initializable.sol";
 import {IKaskadStrategy} from "../interfaces/IKaskadStrategy.sol";
-import {IEligibilityConfig} from "../interfaces/IEligibilityConfig.sol";
+
 import {KaskadGovernor} from "./KaskadGovernor.sol";
 import {KSKD} from "../KSKD.sol";
 import {DecisionParams} from "../utils/DecisionParams.sol";
@@ -38,12 +25,65 @@ contract KaskadStrategy is
     ReentrancyGuard,
     AccessControl,
     IKaskadStrategy,
-    IEligibilityConfig,
     EpochConfig
 {
     using SafeERC20 for IERC20;
 
+    error StrategyZeroAddress();
+    error StrategyZeroAmount();
+    error StrategyInvalidRange();
+    error StrategyInvalidLambda();
+    error StrategyNotGovernor();
+    error StrategyEpochNotFinalized();
+    error StrategyInsufficientStake();
+    error StrategyUnauthorizedReserve();
+    error StrategyManualDepositsDisabled();
+    error StrategyDecisionNotSupported();
+    error StrategyOracleSentinelCheckFailed();
+    error StrategyOnlyActivityTracker();
+
+    event Staked(address indexed user, uint256 amount);
+    event Unstaked(address indexed user, uint256 amount);
+    event RewardsRecorded(uint256 indexed epoch, uint256 amount);
+    event BurnExecuted(uint256 indexed epoch, uint256 amount);
+    event CoefficientsUpdated(
+        uint256 lambdaTvl,
+        uint256 lambdaStake,
+        uint256 phi
+    );
+    event VoteNotified(address indexed user, uint256 totalVotes);
+    event SupplierDepositThresholdUpdated(uint256 minUsd);
+    event SupplierUptimeThresholdUpdated(uint16 minBps);
+    event BorrowerLtvThresholdUpdated(uint16 minBps);
+    event BorrowerUptimeThresholdUpdated(uint16 minBps);
+    event ReservesRefreshed(address[] reserves);
+    event ParticipationSynced(
+        address indexed user,
+        uint256 indexed epoch,
+        uint256 collateralBase,
+        uint256 debtBase
+    );
+    event EmissionSplitUpdated(uint16 valueBps);
+    event CashflowToVotersShareUpdated(uint16 valueBps);
+    event SupplyAdjustmentShareUpdated(uint16 valueBps);
+    event CoreFundingShareUpdated(uint16 valueBps);
+    event MilestoneSplitUpdated(uint16 valueBps);
+    event UndistributedSplitUpdated(uint16 valueBps);
+    event SupplierEligibilityReset(address indexed account);
+    event BorrowerEligibilityReset(address indexed account);
+    event ParticipationSyncedForVoting(
+        address indexed account,
+        uint256 indexed epoch,
+        uint256 collateralBase,
+        uint256 debtBase
+    );
+    event ActivityTrackerSet(address indexed tracker);
+
     uint256 private constant PRECISION = 1e18;
+
+    /// @notice Cooldown period after position sync before voting is allowed
+    /// @dev Prevents flash loan attacks - attacker cannot sync and vote in same tx
+    uint256 public constant VOTING_COOLDOWN = 1 hours;
 
     IERC20 public immutable basketToken;
     KSKD public immutable kskd;
@@ -62,7 +102,7 @@ contract KaskadStrategy is
     uint256 public lambdaStake = 1e18;
     uint256 public phi = 1e16;
 
-    mapping(address => UserEpochState) private userEpochState;
+    mapping(address => UserEpochState) public userEpochState;
 
     uint256 public supplierDepositMinUsd = 100 * 1e8;
     uint16 public supplierUptimeThresholdBps = 9000;
@@ -89,10 +129,16 @@ contract KaskadStrategy is
     uint16 private constant BORROWER_UPTIME_MAX_BPS = 6000;
 
     address[] public reserveList;
-    mapping(address => bool) private isReserveToken;
+    address public activityTracker;
+    uint256 public cachedTVL;
 
     modifier onlyGovernor() {
         if (msg.sender != address(governor)) revert StrategyNotGovernor();
+        _;
+    }
+
+    modifier onlyActivityTracker() {
+        if (msg.sender != activityTracker) revert StrategyOnlyActivityTracker();
         _;
     }
 
@@ -100,8 +146,9 @@ contract KaskadStrategy is
         IERC20 basketToken_,
         KSKD kskd_,
         IPoolAddressesProvider provider_,
-        address admin_
-    ) {
+        address admin_,
+        uint256 epochStartTimestamp
+    ) EpochConfig(epochStartTimestamp) {
         if (
             address(basketToken_) == address(0) ||
             address(kskd_) == address(0) ||
@@ -136,9 +183,14 @@ contract KaskadStrategy is
         stKskdVault = StKSKDVault(stKskdVault_);
     }
 
-    function currentEpoch() public view returns (uint256) {
-        if (address(governor) == address(0)) return 0;
-        return governor.currentEpoch();
+    /// @notice Set ActivityTracker address (one-time)
+    function setActivityTracker(
+        address tracker
+    ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        require(activityTracker == address(0), "Already set");
+        require(tracker != address(0), "Zero address");
+        activityTracker = tracker;
+        emit ActivityTrackerSet(tracker);
     }
 
     function setCoefficients(
@@ -165,22 +217,28 @@ contract KaskadStrategy is
     function _calculateTvlComponent(
         address account
     ) internal view returns (uint256) {
-        uint256 epoch = currentEpoch();
+        uint256 epoch = governor.currentEpoch();
         UserEpochState storage state = userEpochState[account];
 
-        uint256 supplyTerm = _calculateSupplyTerm(account, state, epoch);
+        uint256 supplyTerm = _calculateSupplyTerm(state, epoch);
         uint256 borrowTerm = _calculateBorrowTerm(account, state, epoch);
 
         return (lambdaTvl * (supplyTerm + borrowTerm)) / PRECISION;
     }
 
     function _calculateSupplyTerm(
-        address account,
         UserEpochState storage state,
         uint256 epoch
     ) internal view returns (uint256) {
-        IPool pool = IPool(addressesProvider.getPool());
-        (uint256 collateralBase, , , , , ) = pool.getUserAccountData(account);
+        // Flash loan protection: use snapshotted collateral, not current value
+        // This prevents attackers from flash loaning to inflate their voting weight
+        uint256 collateralBase = state.supplierBase;
+
+        // Cooldown check: position must have been synced at least VOTING_COOLDOWN ago
+        // This prevents flash loan attacks where attacker syncs and votes in same tx
+        if (state.lastSyncTimestamp + VOTING_COOLDOWN > block.timestamp) {
+            return 0;
+        }
 
         uint256 protocolCollateral = _totalCollateralBase();
         if (protocolCollateral == 0 || collateralBase < supplierDepositMinUsd) {
@@ -208,10 +266,17 @@ contract KaskadStrategy is
         UserEpochState storage state,
         uint256 epoch
     ) internal view returns (uint256) {
+        // Flash loan protection: use snapshotted debt, not current value
+        uint256 debtBase = state.borrowerBase;
+
+        // Cooldown check: position must have been synced at least VOTING_COOLDOWN ago
+        if (state.lastSyncTimestamp + VOTING_COOLDOWN > block.timestamp) {
+            return 0;
+        }
+
+        // LTV still needs current check for safety (but debtBase is snapshotted)
         IPool pool = IPool(addressesProvider.getPool());
-        (, uint256 debtBase, , , uint256 userLtv, ) = pool.getUserAccountData(
-            account
-        );
+        (, , , , uint256 userLtv, ) = pool.getUserAccountData(account);
 
         uint256 protocolDebt = _totalDebtBase();
         if (
@@ -325,18 +390,8 @@ contract KaskadStrategy is
         }
     }
 
-    function supplierMinDepositUsd() external view returns (uint256) {
-        return supplierDepositMinUsd;
-    }
-
     function getProtocolTVL() external view returns (uint256) {
         return _totalCollateralBase();
-    }
-
-    function getUserEpochState(
-        address user
-    ) external view returns (UserEpochState memory) {
-        return userEpochState[user];
     }
 
     function isEligibleSupplier(
@@ -371,9 +426,13 @@ contract KaskadStrategy is
             userLtv >= borrowerLtvThresholdBps;
     }
 
-    function syncParticipation(address account) external override {
+    function syncParticipation(
+        address account
+    ) external override onlyActivityTracker {
+        // Cache TVL pre-transfer (flash-loan resistant)
+        cachedTVL = _totalCollateralBase();
         if (account == address(0)) revert StrategyZeroAddress();
-        uint256 epoch = currentEpoch();
+        uint256 epoch = governor.currentEpoch();
         UserEpochState storage state = userEpochState[account];
         _rollUserEpoch(state, epoch);
         _snapshotPositions(account, state);
@@ -385,6 +444,55 @@ contract KaskadStrategy is
         );
     }
 
+    /// @notice Sync position data for voting without updating cooldown timestamp
+    /// @dev Allows Governor to refresh supplierBase/borrowerBase while preserving flash loan protection
+    function syncForVoting(address account) external override {
+        if (msg.sender != address(governor)) revert StrategyNotGovernor();
+        if (account == address(0)) revert StrategyZeroAddress();
+
+        uint256 epoch = governor.currentEpoch();
+        UserEpochState storage state = userEpochState[account];
+
+        _rollUserEpoch(state, epoch);
+
+        IPool pool = IPool(addressesProvider.getPool());
+        (uint256 collateralBase, uint256 debtBase, , , uint256 userLtv, ) = pool
+            .getUserAccountData(account);
+
+        // Update position data only - NOT lastSyncTimestamp or eligibleSince
+        state.supplierBase = collateralBase;
+        state.borrowerBase = debtBase;
+        state.supplierEligible = collateralBase >= supplierDepositMinUsd;
+        state.borrowerEligible =
+            debtBase > 0 &&
+            userLtv >= borrowerLtvThresholdBps;
+
+        emit ParticipationSyncedForVoting(
+            account,
+            epoch,
+            collateralBase,
+            debtBase
+        );
+    }
+
+    /// @notice Reset supplier eligibility - only callable by ActivityTracker
+    /// @dev Called AFTER rewards have been finalized
+    function resetSupplierEligibility(
+        address account
+    ) external override onlyActivityTracker {
+        userEpochState[account].supplierEligibleSince = 0;
+        emit SupplierEligibilityReset(account);
+    }
+
+    /// @notice Reset borrower eligibility - only callable by ActivityTracker
+    /// @dev Called AFTER rewards have been finalized
+    function resetBorrowerEligibility(
+        address account
+    ) external override onlyActivityTracker {
+        userEpochState[account].borrowerEligibleSince = 0;
+        emit BorrowerEligibilityReset(account);
+    }
+
     function _snapshotPositions(
         address account,
         UserEpochState storage state
@@ -394,6 +502,9 @@ contract KaskadStrategy is
             .getUserAccountData(account);
         _updateSupplierState(state, collateralBase);
         _updateBorrowerState(state, debtBase, userLtv);
+
+        // Record sync timestamp for flash loan protection
+        state.lastSyncTimestamp = uint64(block.timestamp);
     }
 
     function _rollUserEpoch(
@@ -416,18 +527,14 @@ contract KaskadStrategy is
         UserEpochState storage state,
         uint256 collateralBase
     ) internal {
-        bool wasEligible = state.supplierEligibleSince != 0;
         bool isEligible = collateralBase >= supplierDepositMinUsd;
-        
-        if (!wasEligible && isEligible) {
-            // Entered eligible status
+
+        // Only SET eligibility on entry, never reset here
+        // Eligibility reset is handled by ActivityTracker after rewards finalized
+        if (state.supplierEligibleSince == 0 && isEligible) {
             state.supplierEligibleSince = uint64(block.timestamp);
-        } else if (wasEligible && !isEligible) {
-            // Exited eligible status - ActivityTracker will finalize rewards
-            state.supplierEligibleSince = 0;
         }
-        // If was and remains eligible - timestamp stays unchanged
-        
+
         state.supplierEligible = isEligible;
         state.supplierBase = collateralBase;
     }
@@ -437,18 +544,14 @@ contract KaskadStrategy is
         uint256 debtBase,
         uint256 userLtv
     ) internal {
-        bool wasEligible = state.borrowerEligibleSince != 0;
         bool isEligible = debtBase > 0 && userLtv >= borrowerLtvThresholdBps;
-        
-        if (!wasEligible && isEligible) {
-            // Entered eligible status
+
+        // Only SET eligibility on entry, never reset here
+        // Eligibility reset is handled by ActivityTracker after rewards finalized
+        if (state.borrowerEligibleSince == 0 && isEligible) {
             state.borrowerEligibleSince = uint64(block.timestamp);
-        } else if (wasEligible && !isEligible) {
-            // Exited eligible status - ActivityTracker will finalize rewards
-            state.borrowerEligibleSince = 0;
         }
-        // If was and remains eligible - timestamp stays unchanged
-        
+
         state.borrowerEligible = isEligible;
         state.borrowerBase = debtBase;
     }
@@ -462,67 +565,43 @@ contract KaskadStrategy is
         uint256 epochId
     ) internal view returns (uint16) {
         if (eligibleSince == 0) return 0;
-        
+
         uint256 epochStart = EpochConfig.start(epochId);
         uint256 epochEnd = EpochConfig.end(epochId);
         uint256 epochDuration = EpochConfig.DURATION;
-        
+
         // If became eligible after epoch ended - no uptime
         if (eligibleSince >= epochEnd) return 0;
-        
+
         // Calculate effective start (max of eligibleSince and epochStart)
-        uint256 effectiveStart = eligibleSince > epochStart ? eligibleSince : epochStart;
-        
+        uint256 effectiveStart = eligibleSince > epochStart
+            ? eligibleSince
+            : epochStart;
+
         // Calculate effective end (min of now and epochEnd)
-        uint256 effectiveEnd = block.timestamp < epochEnd ? block.timestamp : epochEnd;
-        
+        uint256 effectiveEnd = block.timestamp < epochEnd
+            ? block.timestamp
+            : epochEnd;
+
         if (effectiveStart >= effectiveEnd) return 0;
-        
+
         uint256 eligibleTime = effectiveEnd - effectiveStart;
-        
+
         if (eligibleTime >= epochDuration) return 10_000;
-        
+
         return uint16((eligibleTime * 10_000) / epochDuration);
     }
 
     // ============ New View Functions for ActivityTracker ============
 
-    /// @notice Get the timestamp when user became supplier-eligible
-    /// @param user The user address
-    /// @return Timestamp when user became eligible (0 = not eligible)
-    function getSupplierEligibleSince(address user) external view returns (uint64) {
-        return userEpochState[user].supplierEligibleSince;
-    }
-
-    /// @notice Get the timestamp when user became borrower-eligible
-    /// @param user The user address
-    /// @return Timestamp when user became eligible (0 = not eligible)
-    function getBorrowerEligibleSince(address user) external view returns (uint64) {
-        return userEpochState[user].borrowerEligibleSince;
-    }
-
-    /// @notice Get uptime thresholds for suppliers and borrowers
-    /// @return supplier Supplier uptime threshold in basis points
-    /// @return borrower Borrower uptime threshold in basis points
-    function getUptimeThresholds() external view returns (uint16 supplier, uint16 borrower) {
-        return (supplierUptimeThresholdBps, borrowerUptimeThresholdBps);
+    /// @notice Refresh reserve list from Aave Pool (call after adding/removing reserves)
+    function refreshReserves() external onlyRole(DEFAULT_ADMIN_ROLE) {
+        _initReserves();
     }
 
     function _initReserves() internal {
         IPool pool = IPool(addressesProvider.getPool());
-        address[] memory reserves = pool.getReservesList();
-        reserveList = reserves;
-
-        for (uint256 i; i < reserves.length; ++i) {
-            (address aToken, , address variableDebtToken) = dataProvider
-                .getReserveTokensAddresses(reserves[i]);
-            if (aToken != address(0)) {
-                isReserveToken[aToken] = true;
-            }
-            if (variableDebtToken != address(0)) {
-                isReserveToken[variableDebtToken] = true;
-            }
-        }
+        reserveList = pool.getReservesList();
         emit ReservesRefreshed(reserveList);
     }
 
@@ -531,6 +610,13 @@ contract KaskadStrategy is
         if (reserves.length == 0) {
             return 0;
         }
+
+        address sentinel = addressesProvider.getPriceOracleSentinel();
+        if (
+            sentinel != address(0) &&
+            !IPriceOracleSentinel(sentinel).isBorrowAllowed()
+        ) revert StrategyOracleSentinelCheckFailed();
+
         IAaveOracle oracle = priceOracle;
         for (uint256 i; i < reserves.length; ++i) {
             (address aToken, , ) = dataProvider.getReserveTokensAddresses(
@@ -549,6 +635,13 @@ contract KaskadStrategy is
         if (reserves.length == 0) {
             return 0;
         }
+
+        address sentinel = addressesProvider.getPriceOracleSentinel();
+        if (
+            sentinel != address(0) &&
+            !IPriceOracleSentinel(sentinel).isBorrowAllowed()
+        ) revert StrategyOracleSentinelCheckFailed();
+
         IAaveOracle oracle = priceOracle;
         for (uint256 i; i < reserves.length; ++i) {
             (, , address variableDebtToken) = dataProvider

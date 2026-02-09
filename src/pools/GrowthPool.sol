@@ -8,7 +8,16 @@ import {EpochConfig} from "../config/kaskad/EpochConfig.sol";
 
 interface ITVLProvider {
     function getProtocolTVL() external view returns (uint256);
+
+    function cachedTVL() external view returns (uint256);
+
     function milestoneTvlVsVestedBps() external view returns (uint16);
+}
+
+interface ITwapOracle {
+    function getTwapTVL() external view returns (uint256);
+
+    function hasTwapHistory() external view returns (bool);
 }
 
 interface ICommunityRoundVesting {
@@ -28,6 +37,7 @@ contract GrowthPool is ReentrancyGuard, EpochConfig {
 
     IERC20 public immutable kskd;
     ITVLProvider public immutable strategy;
+    ITwapOracle public immutable twapOracle;
     address public immutable rewardsController;
     ICommunityRoundVesting public immutable communityVesting;
     uint256 public immutable totalBudget;
@@ -66,22 +76,37 @@ contract GrowthPool is ReentrancyGuard, EpochConfig {
     error MaxMonthlyReleasesReached();
     error InvalidMilestoneLevel();
     error InsufficientBudget();
+    error TwapNotReady();
 
     // ============ Events ============
     event TGEReleased(uint256 amount, uint256 toTvl, uint256 toVested);
-    event MonthlyReleased(uint256 indexed month, uint256 amount, uint256 toTvl, uint256 toVested);
-    event MilestoneTriggered(uint8 indexed level, uint256 tvl, uint256 amount, uint256 toTvl, uint256 toVested);
+    event MonthlyReleased(
+        uint256 indexed month,
+        uint256 amount,
+        uint256 toTvl,
+        uint256 toVested
+    );
+    event MilestoneTriggered(
+        uint8 indexed level,
+        uint256 tvl,
+        uint256 amount,
+        uint256 toTvl,
+        uint256 toVested
+    );
 
     constructor(
         IERC20 kskd_,
         address strategy_,
+        address activityTracker_,
         address rewardsController_,
         address communityVesting_,
-        uint256 totalBudget_
-    ) {
+        uint256 totalBudget_,
+        uint256 epochStartTimestamp
+    ) EpochConfig(epochStartTimestamp) {
         if (
             address(kskd_) == address(0) ||
             strategy_ == address(0) ||
+            activityTracker_ == address(0) ||
             rewardsController_ == address(0) ||
             communityVesting_ == address(0)
         ) {
@@ -93,12 +118,12 @@ contract GrowthPool is ReentrancyGuard, EpochConfig {
 
         kskd = kskd_;
         strategy = ITVLProvider(strategy_);
+        twapOracle = ITwapOracle(activityTracker_);
         rewardsController = rewardsController_;
         communityVesting = ICommunityRoundVesting(communityVesting_);
         totalBudget = totalBudget_;
 
-        // Approve for transfers
-        kskd_.approve(rewardsController_, type(uint256).max);
+        // Approve for CommunityVesting transferFrom (milestone rewards)
         kskd_.approve(communityVesting_, type(uint256).max);
     }
 
@@ -139,21 +164,26 @@ contract GrowthPool is ReentrancyGuard, EpochConfig {
 
     /// @notice Trigger TVL milestone release
     /// @param level Milestone level (1-7)
+    /// @dev Uses TWAP TVL to prevent flash loan manipulation
     function triggerMilestone(uint8 level) external nonReentrant {
         if (level == 0 || level > 7) revert InvalidMilestoneLevel();
         if (milestoneReleased[level]) revert AlreadyReleased();
 
-        uint256 currentTVL = strategy.getProtocolTVL();
+        // Use TWAP TVL for flash loan protection
+        if (!twapOracle.hasTwapHistory()) revert TwapNotReady();
+        uint256 twapTVL = twapOracle.getTwapTVL();
         uint256 threshold = _getMilestoneThreshold(level);
 
-        if (currentTVL < threshold) revert MilestoneNotMet();
+        if (twapTVL < threshold) revert MilestoneNotMet();
 
         // Check all previous milestones are released
         for (uint8 i = 1; i < level; i++) {
             if (!milestoneReleased[i]) revert MilestoneNotMet();
         }
 
-        uint16 releaseBps = level <= 3 ? MILESTONE_SMALL_BPS : MILESTONE_LARGE_BPS;
+        uint16 releaseBps = level <= 3
+            ? MILESTONE_SMALL_BPS
+            : MILESTONE_LARGE_BPS;
         uint256 amount = (totalBudget * releaseBps) / 10000;
 
         if (releasedTotal + amount > totalBudget) revert InsufficientBudget();
@@ -162,7 +192,7 @@ contract GrowthPool is ReentrancyGuard, EpochConfig {
         releasedTotal += amount;
 
         (uint256 toTvl, uint256 toVested) = _distribute(amount);
-        emit MilestoneTriggered(level, currentTVL, amount, toTvl, toVested);
+        emit MilestoneTriggered(level, twapTVL, amount, toTvl, toVested);
     }
 
     // ============ Internal ============
@@ -170,7 +200,9 @@ contract GrowthPool is ReentrancyGuard, EpochConfig {
     /// @notice Distribute amount between TVL participants and Vested holders
     /// @return toTvl Amount sent to RewardsController
     /// @return toVested Amount sent to CommunityRoundVesting
-    function _distribute(uint256 amount) internal returns (uint256 toTvl, uint256 toVested) {
+    function _distribute(
+        uint256 amount
+    ) internal returns (uint256 toTvl, uint256 toVested) {
         // Get split from Strategy (TVL share in basis points)
         uint16 tvlShareBps = strategy.milestoneTvlVsVestedBps();
 
@@ -190,7 +222,9 @@ contract GrowthPool is ReentrancyGuard, EpochConfig {
 
     // ============ View Functions ============
 
-    function _getMilestoneThreshold(uint8 level) internal pure returns (uint256) {
+    function _getMilestoneThreshold(
+        uint8 level
+    ) internal pure returns (uint256) {
         if (level == 1) return TVL_LEVEL_1;
         if (level == 2) return TVL_LEVEL_2;
         if (level == 3) return TVL_LEVEL_3;
@@ -201,7 +235,9 @@ contract GrowthPool is ReentrancyGuard, EpochConfig {
         return type(uint256).max;
     }
 
-    function getMilestoneThreshold(uint8 level) external pure returns (uint256) {
+    function getMilestoneThreshold(
+        uint8 level
+    ) external pure returns (uint256) {
         return _getMilestoneThreshold(level);
     }
 
@@ -221,7 +257,7 @@ contract GrowthPool is ReentrancyGuard, EpochConfig {
             if (!milestoneReleased[i]) return false;
         }
 
-        uint256 currentTVL = strategy.getProtocolTVL();
+        uint256 currentTVL = strategy.cachedTVL();
         return currentTVL >= _getMilestoneThreshold(level);
     }
 

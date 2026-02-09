@@ -13,7 +13,8 @@ import {EpochConfig} from "../config/kaskad/EpochConfig.sol";
 contract KSKDEmissionVault is Initializable, AccessControl, EpochConfig {
     using SafeERC20 for IERC20;
 
-    bytes32 public constant EMISSION_MANAGER_ROLE = keccak256("EMISSION_MANAGER_ROLE");
+    bytes32 public constant EMISSION_MANAGER_ROLE =
+        keccak256("EMISSION_MANAGER_ROLE");
 
     IERC20 public kskd;
     uint256 public tgeTimestamp;
@@ -28,10 +29,18 @@ contract KSKDEmissionVault is Initializable, AccessControl, EpochConfig {
     error InvalidEpoch();
     error NotInitialized();
 
-    event EmissionPulled(uint256 indexed epoch, address indexed to, uint256 amount);
-    event Initialized(address indexed kskd, uint256 emissionPool, uint256 tgeTimestamp);
+    event EmissionPulled(
+        uint256 indexed epoch,
+        address indexed to,
+        uint256 amount
+    );
+    event Initialized(
+        address indexed kskd,
+        uint256 emissionPool,
+        uint256 tgeTimestamp
+    );
 
-    constructor() {}
+    constructor(uint256 epochStartTimestamp) EpochConfig(epochStartTimestamp) {}
 
     /// @notice Initialize vault after KSKD tokens are minted to this address (one-time)
     /// @param kskd_ The KSKD token address
@@ -52,17 +61,23 @@ contract KSKDEmissionVault is Initializable, AccessControl, EpochConfig {
         emit Initialized(address(kskd_), emissionPool, tgeTimestamp);
     }
 
+    /// @notice Calculate emission for a given epoch
+    /// @dev Whitepaper rates are % of totalSupply, but emissionPool = 39% of totalSupply.
+    ///      We use exact fractions of emissionPool so 100% is distributed over 35 epochs:
+    ///        Phase 1 (0-5):   2% of supply / 6  = pool/117  (~0.855% of pool/epoch)
+    ///        Phase 2 (6-11):  4% of supply / 6  = pool*2/117 (~1.709% of pool/epoch)
+    ///        Phase 3 (12-17): 6% of supply / 6  = pool/39    (~2.564% of pool/epoch)
+    ///        Phase 4 (18-34): 27% of supply / 17 = pool*9/221 (~4.072% of pool/epoch)
+    ///      Total: 6/117 + 12/117 + 6/39 + 153/221 = 12/39 + 27/39 = 39/39 = 100%
     function epochEmission(uint256 epoch) public view returns (uint256) {
-        uint256 monthsSinceTge = epoch;
-
-        if (monthsSinceTge < 6) {
-            return (emissionPool * 33) / 10000; // 0.33%
-        } else if (monthsSinceTge < 12) {
-            return (emissionPool * 66) / 10000; // 0.66%
-        } else if (monthsSinceTge < 18) {
-            return (emissionPool * 100) / 10000; // 1%
-        } else if (monthsSinceTge < 35) {
-            return (emissionPool * 159) / 10000; // 1.59%
+        if (epoch < 6) {
+            return emissionPool / 117; // Phase 1: ~0.855% of pool
+        } else if (epoch < 12) {
+            return (emissionPool * 2) / 117; // Phase 2: ~1.709% of pool
+        } else if (epoch < 18) {
+            return emissionPool / 39; // Phase 3: ~2.564% of pool
+        } else if (epoch < 35) {
+            return (emissionPool * 9) / 221; // Phase 4: ~4.072% of pool
         }
 
         return 0;

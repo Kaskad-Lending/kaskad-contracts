@@ -3,16 +3,19 @@ pragma solidity ^0.8.24;
 
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {
-    SafeERC20
-} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import {
-    ReentrancyGuard
-} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
-import {IStKSKDVault} from "../interfaces/IStKSKDVault.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 
-contract StKSKDVault is ERC20, ReentrancyGuard, IStKSKDVault {
+contract StKSKDVault is ERC20, ReentrancyGuard, Pausable, Ownable {
     using SafeERC20 for IERC20;
+
+    error ZeroAmount();
+    error ZeroAddress();
+
+    event Staked(address indexed user, uint256 amount);
+    event Unstaked(address indexed user, uint256 amount);
 
     IERC20 public immutable kskd;
 
@@ -22,8 +25,9 @@ contract StKSKDVault is ERC20, ReentrancyGuard, IStKSKDVault {
     constructor(
         IERC20 kskd_,
         string memory name_,
-        string memory symbol_
-    ) ERC20(name_, symbol_) {
+        string memory symbol_,
+        address admin_
+    ) ERC20(name_, symbol_) Ownable(admin_) {
         if (address(kskd_) == address(0)) revert ZeroAddress();
         kskd = kskd_;
     }
@@ -31,7 +35,7 @@ contract StKSKDVault is ERC20, ReentrancyGuard, IStKSKDVault {
     /// @notice Stake KSKD tokens and receive stKSKD shares 1:1
     function stake(
         uint256 amount
-    ) external nonReentrant returns (uint256 shares) {
+    ) external nonReentrant whenNotPaused returns (uint256 shares) {
         if (amount == 0) revert ZeroAmount();
 
         kskd.safeTransferFrom(msg.sender, address(this), amount);
@@ -58,7 +62,7 @@ contract StKSKDVault is ERC20, ReentrancyGuard, IStKSKDVault {
     /// @notice Unstake stKSKD shares and receive KSKD tokens 1:1
     function unstake(
         uint256 shares
-    ) external nonReentrant returns (uint256 amount) {
+    ) external nonReentrant whenNotPaused returns (uint256 amount) {
         if (shares == 0) revert ZeroAmount();
 
         uint256 oldShares = balanceOf(msg.sender);
@@ -90,6 +94,8 @@ contract StKSKDVault is ERC20, ReentrancyGuard, IStKSKDVault {
     }
 
     /// @notice Override _update to handle entry time on transfers
+    /// @dev FIX C-15: Receiver's entryTime is NOT diluted on transfer
+    ///      Only new recipients (entryTime == 0) get initialized to block.timestamp
     function _update(
         address from,
         address to,
@@ -98,9 +104,8 @@ contract StKSKDVault is ERC20, ReentrancyGuard, IStKSKDVault {
         // Handle transfers (not mint/burn)
         if (from != address(0) && to != address(0)) {
             uint256 fromOldShares = balanceOf(from);
-            uint256 toOldShares = balanceOf(to);
 
-            // Sender loses time proportionally
+            // Sender loses time proportionally (unchanged)
             if (amount >= fromOldShares) {
                 entryTime[from] = 0;
             } else {
@@ -112,21 +117,27 @@ contract StKSKDVault is ERC20, ReentrancyGuard, IStKSKDVault {
                 entryTime[from] = oldEntry + timeLost;
             }
 
-            // Receiver: weighted average (transferred tokens start fresh)
-            if (toOldShares == 0) {
+            // FIX C-15: Receiver's entryTime is NOT modified if they already have tokens
+            // This prevents time dilution griefing attacks
+            // Only initialize for new recipients
+            if (entryTime[to] == 0) {
                 entryTime[to] = uint64(block.timestamp);
-            } else {
-                uint64 oldEntry = entryTime[to];
-                uint64 newEntry = uint64(
-                    (uint256(oldEntry) *
-                        toOldShares +
-                        block.timestamp *
-                        amount) / (toOldShares + amount)
-                );
-                entryTime[to] = newEntry;
             }
+            // If entryTime[to] != 0, keep their existing accumulated time
         }
 
         super._update(from, to, amount);
+    }
+
+    // ============ Emergency Pause ============
+
+    /// @notice Pause staking/unstaking operations
+    function pause() external onlyOwner {
+        _pause();
+    }
+
+    /// @notice Unpause operations
+    function unpause() external onlyOwner {
+        _unpause();
     }
 }

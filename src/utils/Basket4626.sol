@@ -3,26 +3,31 @@ pragma solidity ^0.8.24;
 
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {
-    SafeERC20
-} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import {
-    ReentrancyGuard
-} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
-import {
-    IAaveOracle
-} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
+import {IAaveOracle} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
 import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 import {Errors} from "./Errors.sol";
 
-contract Basket4626 is ERC20, ReentrancyGuard, AccessControl, Errors {
+contract Basket4626 is ERC20, ReentrancyGuard, Pausable, AccessControl, Errors {
     using SafeERC20 for IERC20;
 
     IAaveOracle public oracle;
     address[] public tokens;
     mapping(address => uint8) public decimals;
 
-    uint256 constant DEAD_SHARES = 1e8;
+    // FIX C-16: Virtual offset for inflation attack mitigation (OpenZeppelin v4.9+ pattern)
+    // Virtual shares = 10^DECIMALS_OFFSET, Virtual assets = 1
+    uint8 constant DECIMALS_OFFSET = 3;
+
+    function _virtualShares() internal pure returns (uint256) {
+        return 10 ** DECIMALS_OFFSET; // 1000
+    }
+
+    function _virtualAssets() internal pure returns (uint256) {
+        return 1;
+    }
 
     error NotAllowed();
     error LengthMismatch();
@@ -53,8 +58,7 @@ contract Basket4626 is ERC20, ReentrancyGuard, AccessControl, Errors {
             decimals[t] = d;
             tokens.push(t);
         }
-
-        _mint(address(this), DEAD_SHARES);
+        // FIX C-16: Removed dead shares mint - using virtual offset instead
     }
 
     function allowToken(
@@ -107,15 +111,17 @@ contract Basket4626 is ERC20, ReentrancyGuard, AccessControl, Errors {
     }
 
     function convertToShares(uint256 assets) public view returns (uint256) {
-        uint256 ts = totalSupply();
-        uint256 v = totalAssets();
-        return ts == 0 ? assets : (assets * ts) / v;
+        // FIX C-16: Virtual offset prevents inflation attack
+        uint256 ts = totalSupply() + _virtualShares();
+        uint256 ta = totalAssets() + _virtualAssets();
+        return (assets * ts) / ta;
     }
 
     function convertToAssets(uint256 shares) public view returns (uint256) {
-        uint256 ts = totalSupply();
-        uint256 v = totalAssets();
-        return ts == 0 ? shares : (shares * v) / ts;
+        // FIX C-16: Virtual offset prevents inflation attack
+        uint256 ts = totalSupply() + _virtualShares();
+        uint256 ta = totalAssets() + _virtualAssets();
+        return (shares * ta) / ts;
     }
 
     function previewDepositBasket(
@@ -140,7 +146,7 @@ contract Basket4626 is ERC20, ReentrancyGuard, AccessControl, Errors {
         address[] calldata tkns,
         uint256[] calldata amts,
         address receiver
-    ) external nonReentrant returns (uint256 shares) {
+    ) external nonReentrant whenNotPaused returns (uint256 shares) {
         (uint256 s, , ) = _depositBasket(tkns, amts, receiver);
         return s;
     }
@@ -179,14 +185,11 @@ contract Basket4626 is ERC20, ReentrancyGuard, AccessControl, Errors {
 
         if (assets == 0) revert ZeroAmount();
 
-        uint256 ts = totalSupply();
-        // shares = ts == 0 ? assets : (assets * ts) / vBefore;
-        // _mint(receiver, shares);
-        if (ts == 0 || vBefore == 0) {
-            shares = assets;
-        } else {
-            shares = (assets * ts) / vBefore;
-        }
+        // FIX C-16: Use virtual offset for share calculation
+        uint256 ts = totalSupply() + _virtualShares();
+        uint256 ta = vBefore + _virtualAssets();
+        shares = (assets * ts) / ta;
+
         _mint(receiver, shares);
     }
 
@@ -196,8 +199,11 @@ contract Basket4626 is ERC20, ReentrancyGuard, AccessControl, Errors {
     )
         external
         nonReentrant
+        whenNotPaused
         returns (address[] memory tkns, uint256[] memory amounts)
     {
+        // Note: redeemProRata uses actual totalSupply (not virtual) because
+        // user is burning real shares and should get proportional real assets
         uint256 ts = totalSupply();
         if (shares == 0 || shares > ts) revert ZeroAmount();
 
@@ -222,6 +228,7 @@ contract Basket4626 is ERC20, ReentrancyGuard, AccessControl, Errors {
                 continue;
             }
 
+            // User gets proportional share of real assets
             uint256 out = (q * shares) / ts;
             if (out > 0) {
                 IERC20(t).safeTransfer(receiver, out);
@@ -231,8 +238,21 @@ contract Basket4626 is ERC20, ReentrancyGuard, AccessControl, Errors {
     }
 
     function valueOf(address account) external view returns (uint256) {
-        uint256 ts = totalSupply();
-        if (ts == 0) return 0;
-        return (totalAssets() * balanceOf(account)) / ts;
+        // Use virtual offset for consistent valuation
+        uint256 ts = totalSupply() + _virtualShares();
+        uint256 ta = totalAssets() + _virtualAssets();
+        return (ta * balanceOf(account)) / ts;
+    }
+
+    // ============ Emergency Pause ============
+
+    /// @notice Pause deposit/redeem operations
+    function pause() external onlyRole(DEFAULT_ADMIN_ROLE) {
+        _pause();
+    }
+
+    /// @notice Unpause operations
+    function unpause() external onlyRole(DEFAULT_ADMIN_ROLE) {
+        _unpause();
     }
 }

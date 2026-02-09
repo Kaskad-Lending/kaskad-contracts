@@ -7,11 +7,12 @@ import {PercentageMath} from "@aave-v3-origin/src/contracts/protocol/libraries/m
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {Basket4626} from "../utils/Basket4626.sol";
 import {IWETH} from "@aave-v3-origin/src/contracts/helpers/interfaces/IWETH.sol";
-import {IBasketRevenueSplitter} from "../interfaces/IBasketRevenueSplitter.sol";
 
-contract BasketRevenueSplitter is IBasketRevenueSplitter, ReentrancyGuard {
+contract BasketRevenueSplitter is ReentrancyGuard {
     using SafeERC20 for IERC20;
     using PercentageMath for uint256;
+
+    error InvalidPercentSplit();
 
     Basket4626 public immutable BASKET;
     address payable public immutable RECIPIENT_B;

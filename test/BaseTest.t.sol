@@ -9,6 +9,8 @@ import {IPoolAddressesProvider} from "@aave-v3-origin/src/contracts/interfaces/I
 import {IScaledBalanceToken} from "@aave-v3-origin/src/contracts/interfaces/IScaledBalanceToken.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import {PriceOracleSentinel} from "@aave-v3-origin/src/contracts/misc/PriceOracleSentinel.sol";
+import {SequencerOracle} from "@aave-v3-origin/src/contracts/mocks/oracle/SequencerOracle.sol";
 
 // Base test fixture with shared mocks
 contract BaseTest is Test {
@@ -18,8 +20,11 @@ contract BaseTest is Test {
     MockPoolAddressesProvider internal provider;
     MockPool internal pool;
     MockDataProvider internal dataProvider;
+    PriceOracleSentinel internal sentinel;
+    SequencerOracle internal sequencer;
 
     function setUp() public virtual {
+        vm.warp(100 days);
         token18 = new ERC20Mintable("Token18", "T18", 18);
         token6 = new ERC20Mintable("Token6", "T6", 6);
         oracle = new MockAaveOracle();
@@ -30,6 +35,19 @@ contract BaseTest is Test {
             address(dataProvider),
             address(oracle)
         );
+        oracle.setAddressesProvider(provider);
+
+        // Deploy L2 Sequencer & Sentinel
+        sequencer = new SequencerOracle(address(this));
+        // Set sequencer UP (0) and grace period passed
+        sequencer.setAnswer(false, block.timestamp - 3601);
+
+        sentinel = new PriceOracleSentinel(
+            provider,
+            sequencer,
+            3600 // 1 hour grace period
+        );
+        provider.setPriceOracleSentinel(address(sentinel));
     }
 
     function addReserve(
@@ -54,7 +72,9 @@ contract MockAaveOracle is IAaveOracle {
         prices[asset] = price;
     }
 
-    function getAssetPrice(address asset) external view override returns (uint256) {
+    function getAssetPrice(
+        address asset
+    ) external view override returns (uint256) {
         return prices[asset];
     }
 
@@ -76,15 +96,25 @@ contract MockAaveOracle is IAaveOracle {
         return 1e8;
     }
 
-    function ADDRESSES_PROVIDER() external view override returns (IPoolAddressesProvider) {
+    function ADDRESSES_PROVIDER()
+        external
+        view
+        override
+        returns (IPoolAddressesProvider)
+    {
         return provider;
     }
 
-    function getSourceOfAsset(address) external pure override returns (address) {
+    function getSourceOfAsset(
+        address
+    ) external pure override returns (address) {
         return address(0);
     }
 
-    function setAssetSources(address[] calldata, address[] calldata) external override {}
+    function setAssetSources(
+        address[] calldata,
+        address[] calldata
+    ) external override {}
 
     function setFallbackOracle(address fallbackOracle_) external override {
         fallbackOracle = fallbackOracle_;
@@ -92,6 +122,10 @@ contract MockAaveOracle is IAaveOracle {
 
     function getFallbackOracle() external view override returns (address) {
         return fallbackOracle;
+    }
+
+    function setAddressesProvider(IPoolAddressesProvider provider_) external {
+        provider = provider_;
     }
 }
 
@@ -165,11 +199,15 @@ contract MockPoolAddressesProvider is IPoolAddressesProvider {
 
     function setACLAdmin(address) external {}
 
-    function getPriceOracleSentinel() external view returns (address) {
-        return address(0);
+    address private sentinel;
+
+    function setPriceOracleSentinel(address sentinel_) external {
+        sentinel = sentinel_;
     }
 
-    function setPriceOracleSentinel(address) external {}
+    function getPriceOracleSentinel() external view returns (address) {
+        return sentinel;
+    }
 }
 
 // Pool mock exposing only used getters
@@ -241,7 +279,11 @@ contract MockDataProvider {
     )
         external
         view
-        returns (address aToken, address stableDebtToken, address variableDebtToken)
+        returns (
+            address aToken,
+            address stableDebtToken,
+            address variableDebtToken
+        )
     {
         ReserveTokens memory r = tokens[reserve];
         return (r.aToken, address(0), r.vToken);
@@ -253,7 +295,11 @@ contract MockScaledToken is ERC20, IScaledBalanceToken {
     uint8 private immutable dec;
     mapping(address => uint256) internal prevIndex;
 
-    constructor(string memory name_, string memory symbol_, uint8 decimals_) ERC20(name_, symbol_) {
+    constructor(
+        string memory name_,
+        string memory symbol_,
+        uint8 decimals_
+    ) ERC20(name_, symbol_) {
         dec = decimals_;
     }
 
@@ -273,7 +319,9 @@ contract MockScaledToken is ERC20, IScaledBalanceToken {
         return totalSupply();
     }
 
-    function getScaledUserBalanceAndSupply(address user) external view returns (uint256, uint256) {
+    function getScaledUserBalanceAndSupply(
+        address user
+    ) external view returns (uint256, uint256) {
         return (balanceOf(user), totalSupply());
     }
 
@@ -281,4 +329,3 @@ contract MockScaledToken is ERC20, IScaledBalanceToken {
         return prevIndex[user];
     }
 }
-

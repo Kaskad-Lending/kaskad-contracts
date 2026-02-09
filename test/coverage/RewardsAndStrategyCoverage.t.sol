@@ -5,25 +5,13 @@ import "forge-std/Test.sol";
 import {KaskadRewardsController} from "../../src/KaskadRewardsController.sol";
 import {KaskadStrategy} from "../../src/dao/KaskadStrategy.sol";
 import {IKaskadStrategy} from "../../src/interfaces/IKaskadStrategy.sol";
-import {
-    RewardsDataTypes
-} from "@aave-v3-origin/src/contracts/rewards/libraries/RewardsDataTypes.sol";
-import {
-    IScaledBalanceToken
-} from "@aave-v3-origin/src/contracts/interfaces/IScaledBalanceToken.sol";
-import {
-    IERC20Detailed
-} from "@aave-v3-origin/src/contracts/dependencies/openzeppelin/contracts/IERC20Detailed.sol";
-import {
-    IPoolAddressesProvider
-} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
-import {
-    IAaveOracle
-} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
+import {RewardsDataTypes} from "@aave-v3-origin/src/contracts/rewards/libraries/RewardsDataTypes.sol";
+import {IScaledBalanceToken} from "@aave-v3-origin/src/contracts/interfaces/IScaledBalanceToken.sol";
+import {IERC20Detailed} from "@aave-v3-origin/src/contracts/dependencies/openzeppelin/contracts/IERC20Detailed.sol";
+import {IPoolAddressesProvider} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
+import {IAaveOracle} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
 import {IPool} from "@aave-v3-origin/src/contracts/interfaces/IPool.sol";
-import {
-    DataTypes
-} from "@aave-v3-origin/src/contracts/protocol/libraries/types/DataTypes.sol";
+import {DataTypes} from "@aave-v3-origin/src/contracts/protocol/libraries/types/DataTypes.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {ERC20Mintable} from "../../src/mocks/ERC20Mintable.sol";
 import {KSKD} from "../../src/KSKD.sol";
@@ -99,10 +87,20 @@ contract RewardsHarness is KaskadRewardsController {
     constructor(
         address em,
         address oracle,
-        address elig,
         address strat,
-        address supply
-    ) KaskadRewardsController(em, oracle, elig, strat, supply) {}
+        address supply,
+        uint256 epochStartTimestamp,
+        address pauser
+    )
+        KaskadRewardsController(
+            em,
+            oracle,
+            strat,
+            supply,
+            epochStartTimestamp,
+            pauser
+        )
+    {}
 
     function seedAsset(
         address asset,
@@ -338,8 +336,9 @@ contract StrategyHarness is KaskadStrategy {
         IERC20 basket,
         KSKD kskd,
         IPoolAddressesProvider provider,
-        address timelock
-    ) KaskadStrategy(basket, kskd, provider, timelock) {}
+        address timelock,
+        uint256 epochStartTimestamp
+    ) KaskadStrategy(basket, kskd, provider, timelock, epochStartTimestamp) {}
 }
 
 contract RewardsControllerCoverageTest is Test {
@@ -360,9 +359,10 @@ contract RewardsControllerCoverageTest is Test {
         controller = new RewardsHarness(
             address(this),
             address(new MockOracle()),
-            address(this),
             address(strategy),
-            address(supplyAdj)
+            address(supplyAdj),
+            block.timestamp,
+            address(this)
         );
         controller.initialize(address(tracker));
         address asset = address(aToken);
@@ -489,7 +489,13 @@ contract StrategyCoverageTest is Test {
             address(pool),
             address(data)
         );
-        strategy = new StrategyHarness(basket, kskd, provider, address(this));
+        strategy = new StrategyHarness(
+            basket,
+            kskd,
+            provider,
+            address(this),
+            block.timestamp
+        );
         strategy.initialize(KaskadGovernor(address(gov)), address(0xBEEF));
         vm.prank(address(gov));
         strategy.applyDecision(DecisionParams.Decision.TVL_MIN_SUPPLY_USD, 1);
@@ -548,13 +554,16 @@ contract StrategyCoverageTest is Test {
 
     function testEligibilityChecksAndSync() public {
         pool.setAccountData(110e8, 100e8, 1700);
+        address tracker = address(0xACE);
+        strategy.setActivityTracker(tracker);
+        vm.prank(tracker);
         strategy.syncParticipation(address(this));
         vm.warp(block.timestamp + 2 hours);
         assertTrue(
-            strategy.isEligibleSupplier(address(this), strategy.currentEpoch())
+            strategy.isEligibleSupplier(address(this), gov.currentEpoch())
         );
         assertTrue(
-            strategy.isEligibleBorrower(address(this), strategy.currentEpoch())
+            strategy.isEligibleBorrower(address(this), gov.currentEpoch())
         );
     }
 

@@ -11,7 +11,7 @@ import {IKaskadStrategy} from "../../src/interfaces/IKaskadStrategy.sol";
 /// @dev Mock strategy that returns configurable emissionSplitBps
 contract MockStrategyForEmission {
     uint16 public emissionSplitBps = 5000;
-    
+
     function setEmissionSplitBps(uint16 bps) external {
         emissionSplitBps = bps;
     }
@@ -26,7 +26,7 @@ contract EmissionManagerTest is Test {
     address internal rewardsController = address(0x9);
 
     function setUp() public {
-        vault = new KSKDEmissionVault();
+        vault = new KSKDEmissionVault(block.timestamp);
         kskd = new ERC20Mintable("KSKD", "K", 18);
         kskd.mint(address(vault), 1_000_000 ether);
         strategy = new MockStrategyForEmission();
@@ -34,11 +34,14 @@ contract EmissionManagerTest is Test {
             governor,
             vault,
             address(strategy),
-            address(kskd)
+            address(kskd),
+            block.timestamp
         );
         manager.initialize(rewardsController);
         // Initialize vault with manager as emission manager
         vault.initialize(kskd, address(manager));
+        // FIX C-18: Grant DISTRIBUTOR_ROLE to test contract
+        manager.grantRole(manager.DISTRIBUTOR_ROLE(), address(this));
     }
 
     function testEmissionSplitFromStrategy() public {
@@ -48,15 +51,23 @@ contract EmissionManagerTest is Test {
     }
 
     function testDistributeEpochEmission() public {
-        manager.distributeEpochEmission(0);
+        // FIX C-18: Use maybeDistributeEpoch (distributeEpochEmission is now internal)
+        manager.maybeDistributeEpoch(0);
         assertTrue(vault.epochClaimed(0));
         assertGt(vault.emittedTotal(), 0);
     }
 
     function testDistributeEpochTwiceReverts() public {
-        manager.distributeEpochEmission(0);
-        vm.expectRevert(KSKDEmissionVault.EpochAlreadyClaimed.selector);
-        manager.distributeEpochEmission(0);
+        manager.maybeDistributeEpoch(0);
+        // Second call returns false (already claimed), doesn't revert
+        bool distributed = manager.maybeDistributeEpoch(0);
+        assertFalse(distributed);
+    }
+
+    function testUnauthorizedDistributorReverts() public {
+        address attacker = address(0xBAD);
+        vm.prank(attacker);
+        vm.expectRevert();
+        manager.maybeDistributeEpoch(0);
     }
 }
-
