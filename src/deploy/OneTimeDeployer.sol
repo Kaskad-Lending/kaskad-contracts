@@ -302,6 +302,7 @@ contract OneTimeDeployer {
                 dao.activityTracker,
                 dao.rewardsController,
                 dao.communityVesting,
+                dao.emissionManager,
                 growthBudget,
                 config.epochStartTimestamp,
                 config.teamMultisig
@@ -359,6 +360,12 @@ contract OneTimeDeployer {
         // RewardsController → ActivityTracker
         KaskadRewardsController(dao.rewardsController).initialize(
             dao.activityTracker
+        );
+
+        // Grant GROWTH_POOL_ROLE to GrowthPool for notifyGrowthPoolReward
+        EmissionManager(dao.emissionManager).grantRole(
+            EmissionManager(dao.emissionManager).GROWTH_POOL_ROLE(),
+            growth.growthPool
         );
     }
 

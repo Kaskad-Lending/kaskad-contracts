@@ -317,6 +317,7 @@ contract DeployKaskadTokenomics is Script {
             address(c.activityTracker),
             address(c.rewardsController),
             address(c.communityVesting),
+            address(c.emissionManager),
             growthBudget,
             cfg.epochStartTimestamp,
             cfg.teamMultisig
@@ -368,6 +369,12 @@ contract DeployKaskadTokenomics is Script {
         c.emissionManager.grantRole(
             c.emissionManager.DISTRIBUTOR_ROLE(),
             address(c.rewardsController)
+        );
+
+        // FIX Issue #23: Grant GROWTH_POOL_ROLE to GrowthPool for notifyGrowthPoolReward
+        c.emissionManager.grantRole(
+            c.emissionManager.GROWTH_POOL_ROLE(),
+            address(c.growthPool)
         );
 
         vm.stopBroadcast();

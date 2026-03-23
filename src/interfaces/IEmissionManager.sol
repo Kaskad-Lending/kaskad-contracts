@@ -18,11 +18,19 @@ interface IEmissionManager {
         uint32 distributionEnd
     );
 
+    event GrowthPoolBoostApplied(
+        uint256 indexed epoch,
+        uint256 amount,
+        uint88 additionalRate
+    );
+
     function maybeDistributeEpoch(
         uint256 epoch
     ) external returns (bool distributed);
 
     function configureAssets(address[] calldata assets) external;
+
+    function notifyGrowthPoolReward(uint256 amount) external;
 
     function isEpochDistributed(uint256 epoch) external view returns (bool);
 
