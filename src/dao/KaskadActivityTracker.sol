@@ -34,12 +34,29 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
     mapping(address => mapping(address => mapping(address => UserRewards)))
         public _userRewards;
 
+    // ============ TWAB (Time-Weighted Average Balance) State ============
+    // FIX for Issue #39: fair reward calculation using average balance per epoch
+
+    /// @notice Running cumulative of balance × time (seconds) for each user/asset
+    mapping(address => mapping(address => uint256))
+        public userBalTimeCumulative;
+
+    /// @notice Timestamp of last TWAB update for each user/asset
+    mapping(address => mapping(address => uint256)) public userTwabLastUpdate;
+
+    /// @notice Cumulative value at each epoch start boundary
+    /// user => asset => epochId => cumulative
+    mapping(address => mapping(address => mapping(uint256 => uint256)))
+        public userEpochStartCumulative;
+
+    /// @notice Last epoch for which epoch start cumulative was recorded
+    mapping(address => mapping(address => uint256)) public userTwabLastEpoch;
+
     /// @dev Internal struct to pass processing context
     struct ProcessContext {
         address user;
         address asset;
         uint64 eligibleSince;
-        uint256 userBalance;
         uint256 assetUnit;
         uint256 currentEpoch;
         uint256 totalSupply;
@@ -126,10 +143,13 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         // 2. Snapshot previous epoch indices if needed (this updates global index)
         _maybeSnapshotPreviousEpoch(asset, currentEpoch, totalSupply);
 
-        // 2.5 Seal past epochs using pre-transfer balance (flash loan protection)
+        // 2.5 Update TWAB accumulator (must be BEFORE _closeForAsset)
+        //     Records balance×time for fair per-epoch reward calculation.
         //     handleAction is called BEFORE balance update, so scaledBalanceOf
-        //     returns the OLD balance. This locks in correct rewards before
-        //     the balance changes.
+        //     returns the OLD balance. This correctly tracks what user held.
+        _updateUserTwab(user, asset, currentEpoch);
+
+        // 2.6 Seal past epochs using TWAB-based reward calculation
         _closeForAsset(user, asset, currentEpoch);
 
         // 3. Get eligibility BEFORE sync
@@ -233,21 +253,20 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
     function closeUserEpochs(address[] calldata assets, address user) external {
         uint256 currentEpoch = current();
         for (uint256 i = 0; i < assets.length; ++i) {
+            _updateUserTwab(user, assets[i], currentEpoch);
             _closeForAsset(user, assets[i], currentEpoch);
         }
     }
 
-    /// @notice Close past epochs for a single asset using current balance
-    /// @dev When called from handleAction, scaledBalanceOf returns the pre-transfer
-    ///      balance (Aave calls handleAction BEFORE updating balances). This ensures
-    ///      rewards for past epochs are calculated with the correct historical balance.
+    /// @notice Close past epochs for a single asset using TWAB
+    /// @dev FIX for Issue #39: uses time-weighted average balance per epoch
+    ///      instead of point-in-time balance to prevent reward inflation.
     function _closeForAsset(
         address user,
         address asset,
         uint256 currentEpoch
     ) internal {
         uint256 totalSupply = IScaledBalanceToken(asset).scaledTotalSupply();
-        uint256 userBalance = IScaledBalanceToken(asset).scaledBalanceOf(user);
         uint256 assetUnit = 10 ** REWARDS.getAssetDecimals(asset);
 
         _maybeSnapshotPreviousEpoch(asset, currentEpoch, totalSupply);
@@ -257,7 +276,6 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         ctx.asset = asset;
         ctx.currentEpoch = currentEpoch;
         ctx.totalSupply = totalSupply;
-        ctx.userBalance = userBalance;
         ctx.assetUnit = assetUnit;
         (, , , ctx.supplierSince, ctx.borrowerSince, , , ) = STRATEGY
             .userEpochState(user);
@@ -309,8 +327,13 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
                 snapshotEpoch
             ];
             if (endIndex > startIndex) {
-                uint256 epochRewards = (ctx.userBalance *
-                    (endIndex - startIndex)) / ctx.assetUnit;
+                uint256 twab = _getUserTwabForEpoch(
+                    ctx.user,
+                    ctx.asset,
+                    snapshotEpoch
+                );
+                uint256 epochRewards = (twab * (endIndex - startIndex)) /
+                    ctx.assetUnit;
                 // Check eligibility for the snapshot epoch (when index was recorded)
                 bool eligible = _isUserEligibleForEpoch(ctx, snapshotEpoch);
                 _distributeEpochRewards(
@@ -423,7 +446,7 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         ctx.eligibleSince = eligibleSince;
         ctx.currentEpoch = currentEpoch;
         ctx.totalSupply = totalSupply;
-        ctx.userBalance = IScaledBalanceToken(asset).scaledBalanceOf(user);
+
         ctx.assetUnit = 10 ** REWARDS.getAssetDecimals(asset);
         ctx.eligibleEpoch = _epochAtTimestamp(eligibleSince);
 
@@ -477,8 +500,13 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
                 snapshotEpoch
             ];
             if (endIndex > startIndex) {
-                uint256 epochRewards = (ctx.userBalance *
-                    (endIndex - startIndex)) / ctx.assetUnit;
+                uint256 twab = _getUserTwabForEpoch(
+                    ctx.user,
+                    ctx.asset,
+                    snapshotEpoch
+                );
+                uint256 epochRewards = (twab * (endIndex - startIndex)) /
+                    ctx.assetUnit;
                 // Check eligibility for the snapshot epoch using the finalization context
                 bool eligible = _checkEpochEligibility(
                     ctx.eligibleSince,
@@ -586,6 +614,108 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
     ) internal view returns (uint256) {
         if (timestamp < START_TIMESTAMP) return 0;
         return (timestamp - START_TIMESTAMP) / DURATION;
+    }
+
+    // ============ TWAB (Time-Weighted Average Balance) Functions ============
+
+    /// @notice Update the TWAB accumulator for a user/asset pair
+    /// @dev Called from handleAction (pre-transfer balance) and closeUserEpochs.
+    ///      Accumulates balance×time and records epoch boundary snapshots.
+    function _updateUserTwab(
+        address user,
+        address asset,
+        uint256 currentEpoch
+    ) internal {
+        uint256 currentBalance = IScaledBalanceToken(asset).scaledBalanceOf(
+            user
+        );
+        uint256 lastUpdate = userTwabLastUpdate[user][asset];
+
+        if (lastUpdate == 0) {
+            // First interaction — initialize
+            userTwabLastUpdate[user][asset] = block.timestamp;
+            userEpochStartCumulative[user][asset][currentEpoch] = 0;
+            userTwabLastEpoch[user][asset] = currentEpoch;
+            return;
+        }
+
+        uint256 cumBefore = userBalTimeCumulative[user][asset];
+        uint256 elapsed = block.timestamp - lastUpdate;
+
+        // Record epoch start cumulatives for each crossed epoch boundary
+        uint256 lastEpoch = userTwabLastEpoch[user][asset];
+        if (currentEpoch > lastEpoch) {
+            for (uint256 e = lastEpoch + 1; e <= currentEpoch; e++) {
+                uint256 epochStart = EpochConfig.start(e);
+                userEpochStartCumulative[user][asset][e] =
+                    cumBefore +
+                    currentBalance *
+                    (epochStart - lastUpdate);
+            }
+            userTwabLastEpoch[user][asset] = currentEpoch;
+        }
+
+        // Update cumulative
+        userBalTimeCumulative[user][asset] =
+            cumBefore +
+            currentBalance *
+            elapsed;
+        userTwabLastUpdate[user][asset] = block.timestamp;
+    }
+
+    /// @notice Get time-weighted average balance for a user/asset during a specific epoch
+    /// @dev Returns average of (balance × time_held) / epoch_duration.
+    ///      Uses stored epoch start cumulatives when available, otherwise interpolates.
+    function _getUserTwabForEpoch(
+        address user,
+        address asset,
+        uint256 epochId
+    ) internal view returns (uint256) {
+        uint256 lastUpdate = userTwabLastUpdate[user][asset];
+        if (lastUpdate == 0) return 0; // Never interacted
+
+        uint256 epochStart = EpochConfig.start(epochId);
+        uint256 epochEnd = EpochConfig.end(epochId);
+        uint256 cumStored = userBalTimeCumulative[user][asset];
+        uint256 lastEpoch = userTwabLastEpoch[user][asset];
+
+        // Current balance for interpolation of uncovered periods
+        // Between lastUpdate and now, scaledBalanceOf is constant (no handleAction happened)
+        uint256 currentBalance = IScaledBalanceToken(asset).scaledBalanceOf(
+            user
+        );
+
+        // --- Cumulative at epoch start ---
+        uint256 cumAtStart;
+        if (epochId <= lastEpoch) {
+            // Epoch boundary was already crossed — use stored value
+            cumAtStart = userEpochStartCumulative[user][asset][epochId];
+        } else if (lastUpdate <= epochStart) {
+            // Last update was before this epoch — interpolate
+            cumAtStart = cumStored + currentBalance * (epochStart - lastUpdate);
+        } else {
+            // User's first interaction was DURING this epoch
+            // Before their first interaction, balance was 0
+            cumAtStart = 0;
+        }
+
+        // --- Cumulative at epoch end ---
+        uint256 cumAtEnd;
+        if (epochId + 1 <= lastEpoch) {
+            // Next epoch boundary was already crossed — use its start as this epoch's end
+            cumAtEnd = userEpochStartCumulative[user][asset][epochId + 1];
+        } else if (lastUpdate >= epochEnd) {
+            // Last update was after epoch end — backtrack from stored cumulative
+            // cumStored was accumulated up to lastUpdate, so:
+            // cumAtEnd = cumStored - currentBalance × (lastUpdate - epochEnd)
+            cumAtEnd = cumStored - currentBalance * (lastUpdate - epochEnd);
+        } else {
+            // Last update was before epoch end — catch up
+            cumAtEnd = cumStored + currentBalance * (epochEnd - lastUpdate);
+        }
+
+        if (cumAtEnd <= cumAtStart) return 0;
+        return (cumAtEnd - cumAtStart) / DURATION;
     }
 
     // ============ TWAP TVL Oracle Functions ============
