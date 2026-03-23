@@ -1,17 +1,33 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {IERC20Detailed} from "@aave-v3-origin/src/contracts/dependencies/openzeppelin/contracts/IERC20Detailed.sol";
-import {IPoolAddressesProvider} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
+import {
+    IERC20Detailed
+} from "@aave-v3-origin/src/contracts/dependencies/openzeppelin/contracts/IERC20Detailed.sol";
+import {
+    IPoolAddressesProvider
+} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
 import {IPool} from "@aave-v3-origin/src/contracts/interfaces/IPool.sol";
-import {IAaveOracle} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
-import {IPriceOracleSentinel} from "@aave-v3-origin/src/contracts/interfaces/IPriceOracleSentinel.sol";
-import {AaveProtocolDataProvider} from "@aave-v3-origin/src/contracts/helpers/AaveProtocolDataProvider.sol";
+import {
+    IAaveOracle
+} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
+import {
+    IPriceOracleSentinel
+} from "@aave-v3-origin/src/contracts/interfaces/IPriceOracleSentinel.sol";
+import {
+    AaveProtocolDataProvider
+} from "@aave-v3-origin/src/contracts/helpers/AaveProtocolDataProvider.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {
+    SafeERC20
+} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {
+    ReentrancyGuard
+} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
-import {Initializable} from "@openzeppelin/contracts/proxy/utils/Initializable.sol";
+import {
+    Initializable
+} from "@openzeppelin/contracts/proxy/utils/Initializable.sol";
 import {IKaskadStrategy} from "../interfaces/IKaskadStrategy.sol";
 
 import {KaskadGovernor} from "./KaskadGovernor.sol";
@@ -217,7 +233,8 @@ contract KaskadStrategy is
     function _calculateTvlComponent(
         address account
     ) internal view returns (uint256) {
-        uint256 epoch = governor.currentEpoch();
+        uint256 govEpoch = governor.currentEpoch();
+        uint256 epoch = govEpoch > 0 ? govEpoch - 1 : 0;
         UserEpochState storage state = userEpochState[account];
 
         uint256 supplyTerm = _calculateSupplyTerm(state, epoch);
