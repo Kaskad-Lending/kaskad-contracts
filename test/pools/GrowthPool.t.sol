@@ -26,9 +26,48 @@ contract GrowthPoolTest is Test {
             rewards,
             address(receiver),
             budget,
-            block.timestamp
+            block.timestamp,
+            address(this)
         );
         kskd.mint(address(pool), budget);
+    }
+
+    function testReleaseRemainder() public {
+        // Release TGE first
+        pool.triggerTGE();
+
+        // Release all 17 monthly releases
+        for (uint8 i = 0; i < pool.MAX_MONTHLY_RELEASES(); i++) {
+            vm.warp(block.timestamp + 31 days);
+            pool.triggerMonthlyRelease(i);
+        }
+
+        uint256 released = pool.releasedTotal();
+        uint256 remainder = budget - released;
+        assertTrue(remainder > 0, "Should have remainder");
+
+        // Non-owner can't call
+        vm.prank(address(0xBEEF));
+        vm.expectRevert();
+        pool.releaseRemainder();
+
+        // Owner can call
+        pool.releaseRemainder();
+        assertEq(pool.releasedTotal(), budget, "All budget should be released");
+        assertEq(kskd.balanceOf(address(pool)), 0, "Pool should be empty");
+
+        // Can't call again
+        vm.expectRevert(GrowthPool.NothingToRelease.selector);
+        pool.releaseRemainder();
+    }
+
+    function testReleaseRemainderRequiresAllMonths() public {
+        // Only 1 month released — should revert
+        vm.warp(block.timestamp + 31 days);
+        pool.triggerMonthlyRelease(0);
+
+        vm.expectRevert(GrowthPool.MonthlyReleasesNotComplete.selector);
+        pool.releaseRemainder();
     }
 
     function testTriggerTGE() public {

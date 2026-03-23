@@ -2,8 +2,13 @@
 pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {
+    SafeERC20
+} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {
+    ReentrancyGuard
+} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {EpochConfig} from "../config/kaskad/EpochConfig.sol";
 
 interface ITVLProvider {
@@ -32,7 +37,7 @@ interface ICommunityRoundVesting {
 /// - TVL Participants share → KaskadRewardsController (adds to epoch emissions)
 /// - Vested Holders share → CommunityRoundVesting (pro-rata to investors)
 /// - Split determined by Strategy.milestoneTvlVsVestedBps()
-contract GrowthPool is ReentrancyGuard, EpochConfig {
+contract GrowthPool is ReentrancyGuard, Ownable, EpochConfig {
     using SafeERC20 for IERC20;
 
     IERC20 public immutable kskd;
@@ -77,6 +82,8 @@ contract GrowthPool is ReentrancyGuard, EpochConfig {
     error InvalidMilestoneLevel();
     error InsufficientBudget();
     error TwapNotReady();
+    error MonthlyReleasesNotComplete();
+    error NothingToRelease();
 
     // ============ Events ============
     event TGEReleased(uint256 amount, uint256 toTvl, uint256 toVested);
@@ -93,6 +100,7 @@ contract GrowthPool is ReentrancyGuard, EpochConfig {
         uint256 toTvl,
         uint256 toVested
     );
+    event RemainderReleased(uint256 amount, uint256 toTvl, uint256 toVested);
 
     constructor(
         IERC20 kskd_,
@@ -101,8 +109,9 @@ contract GrowthPool is ReentrancyGuard, EpochConfig {
         address rewardsController_,
         address communityVesting_,
         uint256 totalBudget_,
-        uint256 epochStartTimestamp
-    ) EpochConfig(epochStartTimestamp) {
+        uint256 epochStartTimestamp,
+        address owner_
+    ) EpochConfig(epochStartTimestamp) Ownable(owner_) {
         if (
             address(kskd_) == address(0) ||
             strategy_ == address(0) ||
@@ -193,6 +202,24 @@ contract GrowthPool is ReentrancyGuard, EpochConfig {
 
         (uint256 toTvl, uint256 toVested) = _distribute(amount);
         emit MilestoneTriggered(level, twapTVL, amount, toTvl, toVested);
+    }
+
+    /// @notice Release remaining budget after all monthly releases are done
+    /// @dev Only callable by owner (teamMultisig). Prerequisite: all 17 monthly releases.
+    ///      FIX for Issue #22: prevents 10.9% of budget from being locked forever.
+    function releaseRemainder() external nonReentrant onlyOwner {
+        // Require all 17 monthly releases to be done
+        for (uint256 i = 0; i < MAX_MONTHLY_RELEASES; i++) {
+            if (!monthlyReleased[i]) revert MonthlyReleasesNotComplete();
+        }
+
+        uint256 remainder = totalBudget - releasedTotal;
+        if (remainder == 0) revert NothingToRelease();
+
+        releasedTotal = totalBudget;
+
+        (uint256 toTvl, uint256 toVested) = _distribute(remainder);
+        emit RemainderReleased(remainder, toTvl, toVested);
     }
 
     // ============ Internal ============
