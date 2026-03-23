@@ -5,13 +5,25 @@ import "forge-std/Test.sol";
 import {KaskadRewardsController} from "../../src/KaskadRewardsController.sol";
 import {KaskadStrategy} from "../../src/dao/KaskadStrategy.sol";
 import {IKaskadStrategy} from "../../src/interfaces/IKaskadStrategy.sol";
-import {RewardsDataTypes} from "@aave-v3-origin/src/contracts/rewards/libraries/RewardsDataTypes.sol";
-import {IScaledBalanceToken} from "@aave-v3-origin/src/contracts/interfaces/IScaledBalanceToken.sol";
-import {IERC20Detailed} from "@aave-v3-origin/src/contracts/dependencies/openzeppelin/contracts/IERC20Detailed.sol";
-import {IPoolAddressesProvider} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
-import {IAaveOracle} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
+import {
+    RewardsDataTypes
+} from "@aave-v3-origin/src/contracts/rewards/libraries/RewardsDataTypes.sol";
+import {
+    IScaledBalanceToken
+} from "@aave-v3-origin/src/contracts/interfaces/IScaledBalanceToken.sol";
+import {
+    IERC20Detailed
+} from "@aave-v3-origin/src/contracts/dependencies/openzeppelin/contracts/IERC20Detailed.sol";
+import {
+    IPoolAddressesProvider
+} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
+import {
+    IAaveOracle
+} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
 import {IPool} from "@aave-v3-origin/src/contracts/interfaces/IPool.sol";
-import {DataTypes} from "@aave-v3-origin/src/contracts/protocol/libraries/types/DataTypes.sol";
+import {
+    DataTypes
+} from "@aave-v3-origin/src/contracts/protocol/libraries/types/DataTypes.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {ERC20Mintable} from "../../src/mocks/ERC20Mintable.sol";
 import {KSKD} from "../../src/KSKD.sol";
@@ -406,7 +418,8 @@ contract RewardsControllerCoverageTest is Test {
         uint256 idx = controller.updateRewardIndexForTracker(
             address(aToken),
             address(reward),
-            1
+            1,
+            0 // no epoch clamping
         );
         assertGt(idx, 0);
     }

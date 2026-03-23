@@ -1,27 +1,47 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {RewardsDistributor} from "@aave-v3-origin/src/contracts/rewards/RewardsDistributor.sol";
-import {IRewardsController} from "@aave-v3-origin/src/contracts/rewards/interfaces/IRewardsController.sol";
-import {RewardsDataTypes} from "@aave-v3-origin/src/contracts/rewards/libraries/RewardsDataTypes.sol";
-import {IAaveOracle} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
-import {IScaledBalanceToken} from "@aave-v3-origin/src/contracts/interfaces/IScaledBalanceToken.sol";
+import {
+    RewardsDistributor
+} from "@aave-v3-origin/src/contracts/rewards/RewardsDistributor.sol";
+import {
+    IRewardsController
+} from "@aave-v3-origin/src/contracts/rewards/interfaces/IRewardsController.sol";
+import {
+    RewardsDataTypes
+} from "@aave-v3-origin/src/contracts/rewards/libraries/RewardsDataTypes.sol";
+import {
+    IAaveOracle
+} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
+import {
+    IScaledBalanceToken
+} from "@aave-v3-origin/src/contracts/interfaces/IScaledBalanceToken.sol";
 import {IKaskadActivityTracker} from "./interfaces/IKaskadActivityTracker.sol";
 import {IKaskadStrategy} from "./interfaces/IKaskadStrategy.sol";
 import {IEmissionManager} from "./interfaces/IEmissionManager.sol";
 import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {
+    SafeERC20
+} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {
+    ReentrancyGuard
+} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
-import {Initializable} from "@openzeppelin/contracts/proxy/utils/Initializable.sol";
+import {
+    Initializable
+} from "@openzeppelin/contracts/proxy/utils/Initializable.sol";
 import {EpochConfig} from "./config/kaskad/EpochConfig.sol";
 
 interface IBurnable {
     function burn(uint256 amount) external;
 }
-import {ITransferStrategyBase} from "@aave-v3-origin/src/contracts/rewards/interfaces/ITransferStrategyBase.sol";
-import {AggregatorInterface} from "@aave-v3-origin/src/contracts/dependencies/chainlink/AggregatorInterface.sol";
+import {
+    ITransferStrategyBase
+} from "@aave-v3-origin/src/contracts/rewards/interfaces/ITransferStrategyBase.sol";
+import {
+    AggregatorInterface
+} from "@aave-v3-origin/src/contracts/dependencies/chainlink/AggregatorInterface.sol";
 import {Errors} from "./utils/Errors.sol";
 
 contract KaskadRewardsController is
@@ -341,10 +361,16 @@ contract KaskadRewardsController is
         return undistributedPerEpoch[epoch][reward];
     }
 
+    /// @notice FIX Issue #28: Epoch-boundary-aware index update
+    /// @param epochEndTimestamp The end timestamp of the epoch being snapshotted.
+    ///        If non-zero and block.timestamp > epochEndTimestamp, computes index
+    ///        only up to epochEndTimestamp and clamps lastUpdateTimestamp there.
+    ///        Pass 0 for standard (unclamped) behavior.
     function updateRewardIndexForTracker(
         address asset,
         address reward,
-        uint256 totalSupply
+        uint256 totalSupply,
+        uint256 epochEndTimestamp
     ) external onlyActivityTracker returns (uint256) {
         RewardsDataTypes.RewardData storage rewardData = _assets[asset].rewards[
             reward
@@ -352,13 +378,56 @@ contract KaskadRewardsController is
 
         uint256 assetUnit = 10 ** _assets[asset].decimals;
 
-        (uint256 newIndex, ) = _updateRewardData(
-            rewardData,
-            totalSupply,
-            assetUnit
-        );
+        uint256 oldLastUpdate = rewardData.lastUpdateTimestamp;
 
-        return newIndex;
+        // If no epoch clamping needed, use standard Aave logic.
+        // Note: we use strict > for oldLastUpdate check. When oldLastUpdate == epochEndTimestamp,
+        // the clamped path is a safe no-op (timeDelta=0). Using >= would let the standard path
+        // advance lastUpdateTimestamp to block.timestamp on a duplicate snapshot call.
+        if (
+            epochEndTimestamp == 0 ||
+            oldLastUpdate > epochEndTimestamp ||
+            block.timestamp <= epochEndTimestamp
+        ) {
+            (uint256 newIndex, ) = _updateRewardData(
+                rewardData,
+                totalSupply,
+                assetUnit
+            );
+            return newIndex;
+        }
+
+        // ---- Epoch-boundary clamped update ----
+        uint256 oldIndex = rewardData.index;
+        uint256 emissionPerSecond = rewardData.emissionPerSecond;
+        uint256 distributionEnd = rewardData.distributionEnd;
+
+        // Clamp to min(epochEndTimestamp, distributionEnd)
+        uint256 clampedTs = epochEndTimestamp > distributionEnd
+            ? distributionEnd
+            : epochEndTimestamp;
+
+        if (
+            clampedTs > oldLastUpdate &&
+            totalSupply > 0 &&
+            emissionPerSecond > 0
+        ) {
+            uint256 timeDelta = clampedTs - oldLastUpdate;
+            uint256 firstTerm = emissionPerSecond * timeDelta * assetUnit;
+            assembly {
+                firstTerm := div(firstTerm, totalSupply)
+            }
+            uint256 newIndex = firstTerm + oldIndex;
+            require(newIndex <= type(uint104).max, "INDEX_OVERFLOW");
+
+            rewardData.index = uint104(newIndex);
+            rewardData.lastUpdateTimestamp = uint32(clampedTs);
+            return newIndex;
+        }
+
+        // No emissions to add, but still advance timestamp to epoch boundary
+        rewardData.lastUpdateTimestamp = uint32(clampedTs);
+        return oldIndex;
     }
 
     function claimRewards(

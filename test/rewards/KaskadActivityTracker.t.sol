@@ -4,7 +4,9 @@ pragma solidity ^0.8.24;
 import {Test, console} from "forge-std/Test.sol";
 import {KaskadActivityTracker} from "../../src/dao/KaskadActivityTracker.sol";
 import {IKaskadStrategy} from "../../src/interfaces/IKaskadStrategy.sol";
-import {IKaskadActivityTracker} from "../../src/interfaces/IKaskadActivityTracker.sol";
+import {
+    IKaskadActivityTracker
+} from "../../src/interfaces/IKaskadActivityTracker.sol";
 import {KaskadRewardsController} from "../../src/KaskadRewardsController.sol";
 import {DecisionParams} from "../../src/utils/DecisionParams.sol";
 import {ERC20Mintable} from "../../src/mocks/ERC20Mintable.sol";
@@ -413,7 +415,8 @@ contract MockRewardsForTracker {
     function updateRewardIndexForTracker(
         address asset_,
         address,
-        uint256
+        uint256,
+        uint256 /* epochEndTimestamp */
     ) external returns (uint256) {
         indexByAsset[asset_] += 1e18;
         return indexByAsset[asset_];
