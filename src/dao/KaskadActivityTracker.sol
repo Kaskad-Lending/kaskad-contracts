@@ -2,8 +2,12 @@
 pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import {IScaledBalanceToken} from "@aave-v3-origin/src/contracts/interfaces/IScaledBalanceToken.sol";
+import {
+    SafeERC20
+} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {
+    IScaledBalanceToken
+} from "@aave-v3-origin/src/contracts/interfaces/IScaledBalanceToken.sol";
 import {EpochConfig} from "../config/kaskad/EpochConfig.sol";
 import {IKaskadStrategy} from "../interfaces/IKaskadStrategy.sol";
 import {IKaskadActivityTracker} from "../interfaces/IKaskadActivityTracker.sol";
@@ -384,10 +388,15 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         uint256 actualTotalSupply = IScaledBalanceToken(asset)
             .scaledTotalSupply();
 
+        // FIX Issue #28: Pass epoch end timestamp so the controller clamps
+        // the index calculation to the epoch boundary
+        uint256 previousEpochEnd = EpochConfig.end(currentEpoch - 1);
+
         uint256 index = REWARDS.updateRewardIndexForTracker(
             asset,
             reward,
-            actualTotalSupply
+            actualTotalSupply,
+            previousEpochEnd
         );
 
         // Only snapshot the most recent completed epoch
