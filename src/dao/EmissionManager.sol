@@ -2,15 +2,25 @@
 pragma solidity ^0.8.24;
 
 import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
-import {Initializable} from "@openzeppelin/contracts/proxy/utils/Initializable.sol";
+import {
+    Initializable
+} from "@openzeppelin/contracts/proxy/utils/Initializable.sol";
 import {KSKDEmissionVault} from "./KSKDEmissionVault.sol";
 import {IEmissionManager} from "../interfaces/IEmissionManager.sol";
 import {IKaskadStrategy} from "../interfaces/IKaskadStrategy.sol";
 import {DecisionParams} from "../utils/DecisionParams.sol";
-import {RewardsDataTypes} from "@aave-v3-origin/src/contracts/rewards/libraries/RewardsDataTypes.sol";
-import {IRewardsController} from "@aave-v3-origin/src/contracts/rewards/interfaces/IRewardsController.sol";
-import {ITransferStrategyBase} from "@aave-v3-origin/src/contracts/rewards/interfaces/ITransferStrategyBase.sol";
-import {AggregatorInterface} from "@aave-v3-origin/src/contracts/dependencies/chainlink/AggregatorInterface.sol";
+import {
+    RewardsDataTypes
+} from "@aave-v3-origin/src/contracts/rewards/libraries/RewardsDataTypes.sol";
+import {
+    IRewardsController
+} from "@aave-v3-origin/src/contracts/rewards/interfaces/IRewardsController.sol";
+import {
+    ITransferStrategyBase
+} from "@aave-v3-origin/src/contracts/rewards/interfaces/ITransferStrategyBase.sol";
+import {
+    AggregatorInterface
+} from "@aave-v3-origin/src/contracts/dependencies/chainlink/AggregatorInterface.sol";
 import {EpochConfig} from "../config/kaskad/EpochConfig.sol";
 
 contract EmissionManager is
@@ -23,11 +33,18 @@ contract EmissionManager is
     bytes32 public constant GOVERNOR_ROLE = keccak256("GOVERNOR_ROLE");
 
     bytes32 public constant DISTRIBUTOR_ROLE = keccak256("DISTRIBUTOR_ROLE");
+    bytes32 public constant GROWTH_POOL_ROLE = keccak256("GROWTH_POOL_ROLE");
+
+    /// @notice Accumulated GrowthPool boost per epoch
+    mapping(uint256 => uint256) public growthBoostForEpoch;
 
     address public rewardsController;
     KSKDEmissionVault public immutable vault;
     address public immutable kskdToken;
     IKaskadStrategy public immutable strategy;
+
+    /// @notice Stored assets — set by configureAssets
+    address[] internal _configuredAssets;
 
     constructor(
         address governor,
@@ -70,6 +87,9 @@ contract EmissionManager is
     ) external onlyRole(GOVERNOR_ROLE) {
         if (rewardsController == address(0)) revert ZeroAddress();
         if (assets.length == 0) return;
+
+        // Store assets for use by notifyGrowthPoolReward
+        _configuredAssets = assets;
 
         uint256 epochEmission = vault.epochEmission(current());
         if (epochEmission == 0) return;
@@ -138,5 +158,59 @@ contract EmissionManager is
     /// @dev emissionSplitBps is now managed by Strategy, not EmissionManager
     function emissionSplitBps() external view returns (uint16) {
         return strategy.emissionSplitBps();
+    }
+
+    /// @notice Notify EmissionManager that GrowthPool has sent tokens to RewardsController
+    /// @dev Computes additive rate boost using remaining epoch time and adds to current emissionPerSecond
+    ///      FIX for Issue #23: ensures distributed tokens are reflected in emission rate
+    function notifyGrowthPoolReward(
+        uint256 amount
+    ) external onlyRole(GROWTH_POOL_ROLE) {
+        if (rewardsController == address(0)) revert ZeroAddress();
+        if (amount == 0) return;
+
+        uint256 epoch = current();
+        growthBoostForEpoch[epoch] += amount;
+
+        uint256 numAssets = _configuredAssets.length;
+        if (numAssets == 0) return;
+
+        // Calculate remaining time in current epoch
+        uint256 epochEnd = end(epoch);
+        uint256 remainingSeconds = epochEnd > block.timestamp
+            ? epochEnd - block.timestamp
+            : 1;
+
+        uint88 additionalRate = uint88(amount / remainingSeconds / numAssets);
+
+        _addRateToAssets(_configuredAssets, additionalRate);
+
+        emit GrowthPoolBoostApplied(epoch, amount, additionalRate);
+    }
+
+    /// @notice Add rate to current emission rate for a group of assets
+    function _addRateToAssets(
+        address[] storage assets,
+        uint88 additionalRate
+    ) internal {
+        if (additionalRate == 0) return;
+
+        for (uint256 i = 0; i < assets.length; ++i) {
+            (, uint256 currentRate, , ) = IRewardsDistributor(rewardsController)
+                .getRewardsData(assets[i], kskdToken);
+
+            uint88 newRate = uint88(currentRate) + additionalRate;
+
+            address[] memory rewards = new address[](1);
+            rewards[0] = kskdToken;
+            uint88[] memory rates = new uint88[](1);
+            rates[0] = newRate;
+
+            IRewardsDistributor(rewardsController).setEmissionPerSecond(
+                assets[i],
+                rewards,
+                rates
+            );
+        }
     }
 }

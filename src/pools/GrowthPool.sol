@@ -10,6 +10,7 @@ import {
 } from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {EpochConfig} from "../config/kaskad/EpochConfig.sol";
+import {IEmissionManager} from "../interfaces/IEmissionManager.sol";
 
 interface ITVLProvider {
     function getProtocolTVL() external view returns (uint256);
@@ -45,6 +46,7 @@ contract GrowthPool is ReentrancyGuard, Ownable, EpochConfig {
     ITwapOracle public immutable twapOracle;
     address public immutable rewardsController;
     ICommunityRoundVesting public immutable communityVesting;
+    IEmissionManager public immutable emissionManager;
     uint256 public immutable totalBudget;
 
     uint256 public releasedTotal;
@@ -108,6 +110,7 @@ contract GrowthPool is ReentrancyGuard, Ownable, EpochConfig {
         address activityTracker_,
         address rewardsController_,
         address communityVesting_,
+        address emissionManager_,
         uint256 totalBudget_,
         uint256 epochStartTimestamp,
         address owner_
@@ -117,7 +120,8 @@ contract GrowthPool is ReentrancyGuard, Ownable, EpochConfig {
             strategy_ == address(0) ||
             activityTracker_ == address(0) ||
             rewardsController_ == address(0) ||
-            communityVesting_ == address(0)
+            communityVesting_ == address(0) ||
+            emissionManager_ == address(0)
         ) {
             revert ZeroAddress();
         }
@@ -130,6 +134,7 @@ contract GrowthPool is ReentrancyGuard, Ownable, EpochConfig {
         twapOracle = ITwapOracle(activityTracker_);
         rewardsController = rewardsController_;
         communityVesting = ICommunityRoundVesting(communityVesting_);
+        emissionManager = IEmissionManager(emissionManager_);
         totalBudget = totalBudget_;
 
         // Approve for CommunityVesting transferFrom (milestone rewards)
@@ -239,6 +244,8 @@ contract GrowthPool is ReentrancyGuard, Ownable, EpochConfig {
         // Send TVL share to RewardsController (adds to epoch emissions pool)
         if (toTvl > 0) {
             kskd.safeTransfer(rewardsController, toTvl);
+            // FIX Issue #23: Notify EmissionManager to update emissionPerSecond
+            emissionManager.notifyGrowthPoolReward(toTvl);
         }
 
         // Send Vested share to CommunityRoundVesting (pro-rata to investors)

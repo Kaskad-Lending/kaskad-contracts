@@ -10,6 +10,7 @@ contract GrowthPoolTest is Test {
     MockGrowthStrategy internal strategy;
     MockTwapOracle internal twapOracle;
     MockCommunityReceiver internal receiver;
+    MockEmissionManager internal mockEmissionManager;
     address internal rewards = address(0x99);
     GrowthPool internal pool;
     uint256 internal budget = 1_000_000 ether;
@@ -19,12 +20,14 @@ contract GrowthPoolTest is Test {
         strategy = new MockGrowthStrategy();
         twapOracle = new MockTwapOracle();
         receiver = new MockCommunityReceiver(kskd);
+        mockEmissionManager = new MockEmissionManager();
         pool = new GrowthPool(
             kskd,
             address(strategy),
             address(twapOracle),
             rewards,
             address(receiver),
+            address(mockEmissionManager),
             budget,
             block.timestamp,
             address(this)
@@ -73,13 +76,14 @@ contract GrowthPoolTest is Test {
     function testTriggerTGE() public {
         uint256 expected = (budget * pool.TGE_RELEASE_BPS()) / 10000;
         pool.triggerTGE();
+        uint256 toTvl = (expected * strategy.milestoneTvlVsVestedBps()) / 10000;
+        assertEq(receiver.lastAmount(), expected - toTvl);
+        assertEq(kskd.balanceOf(rewards), toTvl);
+        // FIX #23: verify EmissionManager was notified
         assertEq(
-            receiver.lastAmount(),
-            expected - (expected * strategy.milestoneTvlVsVestedBps()) / 10000
-        );
-        assertEq(
-            kskd.balanceOf(rewards),
-            (expected * strategy.milestoneTvlVsVestedBps()) / 10000
+            mockEmissionManager.lastNotifiedAmount(),
+            toTvl,
+            "EmissionManager should be notified with TVL share"
         );
         vm.expectRevert(GrowthPool.AlreadyReleased.selector);
         pool.triggerTGE();
@@ -187,5 +191,13 @@ contract MockCommunityReceiver {
     function receiveMilestoneRewards(uint256 amount) external {
         lastAmount = amount;
         token.transferFrom(msg.sender, address(this), amount);
+    }
+}
+
+contract MockEmissionManager {
+    uint256 public lastNotifiedAmount;
+
+    function notifyGrowthPoolReward(uint256 amount) external {
+        lastNotifiedAmount = amount;
     }
 }
