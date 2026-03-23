@@ -46,7 +46,7 @@ contract KaskadRewardsControllerTest is Test {
             10000;
         assertEq(controller.getUndistributed(0, address(kskd)), amount);
         assertEq(kskd.balanceOf(address(controller)), toNext);
-        vm.expectRevert(KaskadRewardsController.EpochAlreadyRecycled.selector);
+        vm.expectRevert(KaskadRewardsController.NothingToRecycle.selector);
         controller.recycleUndistributed(0, address(kskd));
     }
 
@@ -93,8 +93,8 @@ contract KaskadRewardsControllerTest is Test {
         controller.recycleUndistributed(0, address(kskd));
         vm.warp(block.timestamp + 31 days);
         controller.recycleUndistributed(1, address(kskd));
-        assertTrue(controller.epochRecycled(0, address(kskd)));
-        assertTrue(controller.epochRecycled(1, address(kskd)));
+        assertGt(controller.recycledAmountPerEpoch(0, address(kskd)), 0);
+        assertGt(controller.recycledAmountPerEpoch(1, address(kskd)), 0);
     }
 
     function testRecordUndistributedAccumulates() public {

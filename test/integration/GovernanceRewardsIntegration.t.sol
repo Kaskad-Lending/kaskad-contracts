@@ -2,10 +2,18 @@
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
-import {RewardsDataTypes} from "../../lib/aave-v3-origin/src/contracts/rewards/libraries/RewardsDataTypes.sol";
-import {ITransferStrategyBase} from "../../lib/aave-v3-origin/src/contracts/rewards/interfaces/ITransferStrategyBase.sol";
-import {AggregatorInterface} from "../../lib/aave-v3-origin/src/contracts/dependencies/chainlink/AggregatorInterface.sol";
-import {IPoolAddressesProvider} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
+import {
+    RewardsDataTypes
+} from "../../lib/aave-v3-origin/src/contracts/rewards/libraries/RewardsDataTypes.sol";
+import {
+    ITransferStrategyBase
+} from "../../lib/aave-v3-origin/src/contracts/rewards/interfaces/ITransferStrategyBase.sol";
+import {
+    AggregatorInterface
+} from "../../lib/aave-v3-origin/src/contracts/dependencies/chainlink/AggregatorInterface.sol";
+import {
+    IPoolAddressesProvider
+} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {KSKD} from "../../src/KSKD.sol";
 import {KaskadGovernor} from "../../src/dao/KaskadGovernor.sol";
@@ -66,6 +74,9 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
     function maybeDistributeEpoch(uint256) external returns (bool) {
         return false;
     }
+
+    /// @dev Mock EmissionManager function for rollover
+    function updateEmissionWithRollover(uint256, uint256) external {}
 
     function setUp() public override {
         vm.warp(1_000_000);

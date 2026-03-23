@@ -397,7 +397,7 @@ contract RewardsControllerCoverageTest is Test {
         vm.warp(block.timestamp + 31 days);
         controller.recycleUndistributed(0, address(reward));
         assertEq(supplyAdj.burned(), 0.5 ether);
-        assertTrue(controller.epochRecycled(0, address(reward)));
+        assertGt(controller.recycledAmountPerEpoch(0, address(reward)), 0);
     }
 
     function testRecycleUndistributedRevertsWhenEpochActive() public {

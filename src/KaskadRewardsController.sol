@@ -66,11 +66,15 @@ contract KaskadRewardsController is
     mapping(uint256 => mapping(address => uint256))
         public undistributedPerEpoch;
 
-    // epoch => reward => recycled (has been processed)
-    mapping(uint256 => mapping(address => bool)) public epochRecycled;
+    // FIX #35: Delta-based recycling — tracks how much has been processed (replaces bool epochRecycled)
+    mapping(uint256 => mapping(address => uint256))
+        public recycledAmountPerEpoch;
 
-    // epoch => reward => recycled amount (from previous epoch's undistributed)
+    // epoch => reward => recycled amount (rollover to next epoch)
     mapping(uint256 => mapping(address => uint256)) public recycledForEpoch;
+
+    // epoch => whether rollover has been applied to emissionPerSecond
+    mapping(uint256 => bool) public rolloverApplied;
 
     event UndistributedAccumulated(
         uint256 indexed epoch,
@@ -85,7 +89,6 @@ contract KaskadRewardsController is
     );
 
     error EpochNotFinished();
-    error EpochAlreadyRecycled();
     error NothingToRecycle();
 
     mapping(address => address) internal _underlyingByAToken;
@@ -152,31 +155,30 @@ contract KaskadRewardsController is
 
         uint256 prevEpoch = currentEpoch - 1;
 
-        // Auto-recycle previous epoch's undistributed (if not already done)
+        // Auto-recycle previous epoch's undistributed (delta-based, idempotent)
         _autoRecycleEpoch(prevEpoch);
 
         IEmissionManager(EMISSION_MANAGER).maybeDistributeEpoch(prevEpoch);
+
+        // Update emission rate with rollover from recycled amounts
+        _updateEmissionRate(currentEpoch);
     }
 
-    /// @notice Internal function to auto-recycle undistributed from a finished epoch
+    /// @notice FIX #35: Delta-based recycling — processes only new undistributed since last call
     /// @param epoch The epoch to recycle
     function _autoRecycleEpoch(uint256 epoch) internal {
         address reward = address(KSKD_TOKEN);
 
-        // Skip if already recycled or nothing to recycle
-        if (epochRecycled[epoch][reward]) return;
-
         uint256 undistributed = undistributedPerEpoch[epoch][reward];
-        if (undistributed == 0) {
-            epochRecycled[epoch][reward] = true;
-            return;
-        }
+        uint256 alreadyRecycled = recycledAmountPerEpoch[epoch][reward];
+        if (undistributed <= alreadyRecycled) return; // nothing new to process
 
-        epochRecycled[epoch][reward] = true;
+        uint256 delta = undistributed - alreadyRecycled;
+        recycledAmountPerEpoch[epoch][reward] = undistributed;
 
         uint16 toNextEpochBps = STRATEGY.undistributedToNextEpochBps();
-        uint256 toNextEpoch = (undistributed * toNextEpochBps) / 10000;
-        uint256 toBurn = undistributed - toNextEpoch;
+        uint256 toNextEpoch = (delta * toNextEpochBps) / 10000;
+        uint256 toBurn = delta - toNextEpoch;
 
         if (toNextEpoch > 0) {
             recycledForEpoch[epoch + 1][reward] += toNextEpoch;
@@ -188,6 +190,25 @@ contract KaskadRewardsController is
         }
 
         emit UndistributedRecycled(epoch, reward, toNextEpoch, toBurn);
+    }
+
+    /// @notice Recalculate emissionPerSecond including rollover from previous epoch
+    /// @dev Uses Aave's setEmissionPerSecond. Rollover from epoch N-1 applied to epoch N.
+    function _updateEmissionRate(uint256 currentEpoch) internal {
+        if (currentEpoch == 0) return;
+
+        uint256 targetEpoch = currentEpoch;
+        address reward = address(KSKD_TOKEN);
+        uint256 rollover = recycledForEpoch[targetEpoch][reward];
+
+        if (rollover == 0) return;
+        if (rolloverApplied[targetEpoch]) return;
+        rolloverApplied[targetEpoch] = true;
+
+        IEmissionManager(EMISSION_MANAGER).updateEmissionWithRollover(
+            targetEpoch,
+            rollover
+        );
     }
 
     function getAssetAvailableRewardsCount(
@@ -318,21 +339,23 @@ contract KaskadRewardsController is
     /// @param reward The reward token address
     /// @dev Permissionless - anyone can call after epoch ends
     ///      Split: UNDISTRIBUTED_TO_NEXT_EPOCH_BPS to next epoch, rest to burn
+    /// @notice FIX #35: Delta-based manual recycling — permissionless, handles late undistributed
     function recycleUndistributed(
         uint256 epoch,
         address reward
     ) external nonReentrant {
         if (epoch >= current()) revert EpochNotFinished();
-        if (epochRecycled[epoch][reward]) revert EpochAlreadyRecycled();
 
         uint256 undistributed = undistributedPerEpoch[epoch][reward];
-        if (undistributed == 0) revert NothingToRecycle();
+        uint256 alreadyRecycled = recycledAmountPerEpoch[epoch][reward];
+        if (undistributed <= alreadyRecycled) revert NothingToRecycle();
 
-        epochRecycled[epoch][reward] = true;
+        uint256 delta = undistributed - alreadyRecycled;
+        recycledAmountPerEpoch[epoch][reward] = undistributed;
 
         uint16 toNextEpochBps = STRATEGY.undistributedToNextEpochBps();
-        uint256 toNextEpoch = (undistributed * toNextEpochBps) / 10000;
-        uint256 toBurn = undistributed - toNextEpoch;
+        uint256 toNextEpoch = (delta * toNextEpochBps) / 10000;
+        uint256 toBurn = delta - toNextEpoch;
 
         if (toNextEpoch > 0) {
             recycledForEpoch[epoch + 1][reward] += toNextEpoch;
