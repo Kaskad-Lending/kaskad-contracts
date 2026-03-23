@@ -13,9 +13,18 @@ interface IEmissionManager {
     );
 
     event RewardsConfigured(
-        address[] assets,
-        uint88 emissionPerSecond,
+        address[] supplierAssets,
+        address[] borrowerAssets,
+        uint88 supplierRate,
+        uint88 borrowerRate,
         uint32 distributionEnd
+    );
+
+    event EmissionRateUpdated(
+        uint256 indexed epoch,
+        uint256 baseEmission,
+        uint256 rollover,
+        uint88 newRate
     );
 
     event GrowthPoolBoostApplied(
@@ -28,7 +37,15 @@ interface IEmissionManager {
         uint256 epoch
     ) external returns (bool distributed);
 
-    function configureAssets(address[] calldata assets) external;
+    function updateEmissionWithRollover(
+        uint256 epoch,
+        uint256 rolloverAmount
+    ) external;
+
+    function configureAssets(
+        address[] calldata supplierAssets,
+        address[] calldata borrowerAssets
+    ) external;
 
     function notifyGrowthPoolReward(uint256 amount) external;
 
