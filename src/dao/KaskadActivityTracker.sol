@@ -382,36 +382,32 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
 
         for (uint128 r = 0; r < numRewards; ++r) {
             address reward = REWARDS.getAssetReward(asset, r);
-            uint256 lastSnapshot = lastSnapshotEpoch[asset][reward];
+            // lastSnapshotEpoch stores (epoch + 1), so 0 = uninitialized
+            uint256 stored = lastSnapshotEpoch[asset][reward];
+            uint256 previousEpoch = currentEpoch - 1;
 
-            // Need to snapshot if last snapshot is before previous epoch
-            if (
-                currentEpoch > 0 &&
-                (lastSnapshot < currentEpoch - 1 || lastSnapshot == 0)
-            ) {
+            // Need to snapshot if never snapshotted OR last snapshot is before previous epoch
+            if (stored == 0 || (stored - 1) < previousEpoch) {
                 _snapshotEpoch(asset, reward, totalSupply, currentEpoch);
             }
         }
     }
 
-    /// @notice Record snapshot for the most recent completed epoch
-    /// @dev Only snapshots the last epoch, not all missed epochs.
-    ///      Rewards accumulated during skipped epochs are attributed to this snapshot epoch.
-    ///      This ensures eligibility is checked at the time rewards are realized.
-    /// @dev We fetch current totalSupply directly from the token because IncentivizedERC20
-    ///      passes oldTotalSupply to handleAction, which is 0 on the first mint.
-    ///      By the time handleAction is called, the actual _totalSupply is already updated.
+    /// @notice Record snapshots for ALL missed epochs (FIX for Issue #40)
+    /// @dev FIX Issue #41: passes epochEndTimestamp to clamp index at epoch boundary
+    ///      lastSnapshotEpoch stores (epoch + 1) to disambiguate 0 = uninitialized vs epoch 0
     function _snapshotEpoch(
         address asset,
         address reward,
-        uint256 /* totalSupply - ignored, we fetch current value */,
+        uint256,
+        /* totalSupply - ignored, we fetch current value */
         uint256 currentEpoch
     ) internal {
         // Fetch actual current totalSupply - it's already updated by the time handleAction is called
         uint256 actualTotalSupply = IScaledBalanceToken(asset)
             .scaledTotalSupply();
 
-        // FIX Issue #28: Pass epoch end timestamp so the controller clamps
+        // FIX Issue #41: Pass epoch end timestamp so the controller clamps
         // the index calculation to the epoch boundary
         uint256 previousEpochEnd = EpochConfig.end(currentEpoch - 1);
 
@@ -419,15 +415,22 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
             asset,
             reward,
             actualTotalSupply,
-            previousEpochEnd
+            previousEpochEnd // ← epoch-boundary clamping
         );
 
-        // Only snapshot the most recent completed epoch
-        uint256 targetEpoch = currentEpoch - 1;
-        epochIndexSnapshot[asset][reward][targetEpoch] = index;
-        emit EpochIndexSnapshot(asset, reward, targetEpoch, index);
+        // FIX Issue #40: Snapshot ALL missed epochs
+        // lastSnapshotEpoch stores (epoch + 1), so 0 = uninitialized
+        uint256 stored = lastSnapshotEpoch[asset][reward];
+        uint256 startEpoch = (stored == 0) ? 0 : stored; // stored = lastEpoch + 1, so stored IS the next epoch
+        uint256 endEpoch = currentEpoch - 1;
 
-        lastSnapshotEpoch[asset][reward] = targetEpoch;
+        for (uint256 e = startEpoch; e <= endEpoch; e++) {
+            epochIndexSnapshot[asset][reward][e] = index;
+            emit EpochIndexSnapshot(asset, reward, e, index);
+        }
+
+        // Store (endEpoch + 1) so 0 remains the uninitialized sentinel
+        lastSnapshotEpoch[asset][reward] = endEpoch + 1;
     }
 
     /// @notice Finalize rewards when user exits eligible status
@@ -470,9 +473,12 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
     ) internal {
         UserRewards storage ur = _userRewards[ctx.user][ctx.asset][reward];
 
-        // Ensure snapshots are up to date
-        uint256 lastSnapshot = lastSnapshotEpoch[ctx.asset][reward];
-        if (ctx.currentEpoch > 0 && lastSnapshot < ctx.currentEpoch - 1) {
+        // lastSnapshotEpoch stores (epoch + 1), so 0 = uninitialized
+        uint256 stored = lastSnapshotEpoch[ctx.asset][reward];
+        if (
+            ctx.currentEpoch > 0 &&
+            (stored == 0 || (stored - 1) < ctx.currentEpoch - 1)
+        ) {
             _snapshotEpoch(
                 ctx.asset,
                 reward,
