@@ -3,12 +3,22 @@ pragma solidity ^0.8.24;
 
 import {Script, console} from "forge-std/Script.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {IAaveOracle} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
-import {IPoolAddressesProvider} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
+import {
+    IAaveOracle
+} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
+import {
+    IPoolAddressesProvider
+} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
 import {IPool} from "@aave-v3-origin/src/contracts/interfaces/IPool.sol";
-import {DataTypes} from "@aave-v3-origin/src/contracts/protocol/libraries/types/DataTypes.sol";
-import {IAaveIncentivesController} from "@aave-v3-origin/src/contracts/interfaces/IAaveIncentivesController.sol";
-import {IncentivizedERC20} from "@aave-v3-origin/src/contracts/protocol/tokenization/base/IncentivizedERC20.sol";
+import {
+    DataTypes
+} from "@aave-v3-origin/src/contracts/protocol/libraries/types/DataTypes.sol";
+import {
+    IAaveIncentivesController
+} from "@aave-v3-origin/src/contracts/interfaces/IAaveIncentivesController.sol";
+import {
+    IncentivizedERC20
+} from "@aave-v3-origin/src/contracts/protocol/tokenization/base/IncentivizedERC20.sol";
 
 // Core contracts
 import {KSKD} from "../src/KSKD.sol";
@@ -34,7 +44,9 @@ import {SupplyAdjustment} from "../src/utils/SupplyAdjustment.sol";
 import {KaskadRewardsController} from "../src/KaskadRewardsController.sol";
 
 // Revenue
-import {DaoRevenueSplitter} from "../src/revenue-splitter/DaoRevenueSplitter.sol";
+import {
+    DaoRevenueSplitter
+} from "../src/revenue-splitter/DaoRevenueSplitter.sol";
 import {KaskadTokenomicsReporter} from "./utils/KaskadTokenomicsReporter.sol";
 
 /**
@@ -306,7 +318,8 @@ contract DeployKaskadTokenomics is Script {
             address(c.rewardsController),
             address(c.communityVesting),
             growthBudget,
-            cfg.epochStartTimestamp
+            cfg.epochStartTimestamp,
+            cfg.teamMultisig
         );
         c.daoSplitter = new DaoRevenueSplitter(
             c.basket,
