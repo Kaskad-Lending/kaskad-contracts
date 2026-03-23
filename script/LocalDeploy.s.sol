@@ -4,14 +4,30 @@ pragma solidity ^0.8.24;
 import {Script, console} from "forge-std/Script.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IPool} from "@aave-v3-origin/src/contracts/interfaces/IPool.sol";
-import {IAaveOracle} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
-import {IPoolAddressesProvider} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
-import {DataTypes} from "@aave-v3-origin/src/contracts/protocol/libraries/types/DataTypes.sol";
-import {IAaveIncentivesController} from "@aave-v3-origin/src/contracts/interfaces/IAaveIncentivesController.sol";
-import {IncentivizedERC20} from "@aave-v3-origin/src/contracts/protocol/tokenization/base/IncentivizedERC20.sol";
-import {IUniswapV2Factory} from "@uniswap/v2-core/contracts/interfaces/IUniswapV2Factory.sol";
-import {IUniswapV2Router02} from "@uniswap/v2-periphery/contracts/interfaces/IUniswapV2Router02.sol";
-import {IUniswapV2Pair} from "@uniswap/v2-core/contracts/interfaces/IUniswapV2Pair.sol";
+import {
+    IAaveOracle
+} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
+import {
+    IPoolAddressesProvider
+} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
+import {
+    DataTypes
+} from "@aave-v3-origin/src/contracts/protocol/libraries/types/DataTypes.sol";
+import {
+    IAaveIncentivesController
+} from "@aave-v3-origin/src/contracts/interfaces/IAaveIncentivesController.sol";
+import {
+    IncentivizedERC20
+} from "@aave-v3-origin/src/contracts/protocol/tokenization/base/IncentivizedERC20.sol";
+import {
+    IUniswapV2Factory
+} from "@uniswap/v2-core/contracts/interfaces/IUniswapV2Factory.sol";
+import {
+    IUniswapV2Router02
+} from "@uniswap/v2-periphery/contracts/interfaces/IUniswapV2Router02.sol";
+import {
+    IUniswapV2Pair
+} from "@uniswap/v2-core/contracts/interfaces/IUniswapV2Pair.sol";
 
 import {Environment} from "./utils/Environment.sol";
 import {UniswapV2Deployer} from "./utils/UniswapV2Deployer.sol";
@@ -340,8 +356,10 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
         IPool pool = IPool(poolProxy);
         string[] memory symbols = getTokenSymbols();
 
-        address[] memory assets = new address[](symbols.length * 2);
-        uint256 count = 0;
+        address[] memory supplierBuf = new address[](symbols.length);
+        address[] memory borrowerBuf = new address[](symbols.length);
+        uint256 sCount = 0;
+        uint256 bCount = 0;
 
         for (uint256 i = 0; i < symbols.length; i++) {
             TokenConfig memory tokenConfig = getTokenConfig(symbols[i]);
@@ -352,21 +370,29 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
             );
 
             if (data.aTokenAddress != address(0)) {
-                assets[count++] = data.aTokenAddress;
+                supplierBuf[sCount++] = data.aTokenAddress;
             }
             if (data.variableDebtTokenAddress != address(0)) {
-                assets[count++] = data.variableDebtTokenAddress;
+                borrowerBuf[bCount++] = data.variableDebtTokenAddress;
             }
         }
 
-        address[] memory finalAssets = new address[](count);
-        for (uint256 i = 0; i < count; i++) {
-            finalAssets[i] = assets[i];
+        address[] memory supplierAssets = new address[](sCount);
+        for (uint256 i = 0; i < sCount; i++) {
+            supplierAssets[i] = supplierBuf[i];
+        }
+        address[] memory borrowerAssets = new address[](bCount);
+        for (uint256 i = 0; i < bCount; i++) {
+            borrowerAssets[i] = borrowerBuf[i];
         }
 
-        if (count > 0) {
-            EmissionManager(emissionManager).configureAssets(finalAssets);
-            console.log("  Configured", count, "assets for KSKD rewards");
+        if (sCount + bCount > 0) {
+            EmissionManager(emissionManager).configureAssets(
+                supplierAssets,
+                borrowerAssets
+            );
+            console.log("  Configured supplier:", sCount);
+            console.log("  Configured borrower:", bCount);
 
             // FIX C-18: Grant DISTRIBUTOR_ROLE to deployer, then distribute
             EmissionManager(emissionManager).grantRole(

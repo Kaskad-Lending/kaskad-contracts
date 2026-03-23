@@ -16,6 +16,9 @@ import {
     IRewardsController
 } from "@aave-v3-origin/src/contracts/rewards/interfaces/IRewardsController.sol";
 import {
+    IRewardsDistributor
+} from "@aave-v3-origin/src/contracts/rewards/interfaces/IRewardsDistributor.sol";
+import {
     ITransferStrategyBase
 } from "@aave-v3-origin/src/contracts/rewards/interfaces/ITransferStrategyBase.sol";
 import {
@@ -43,8 +46,10 @@ contract EmissionManager is
     address public immutable kskdToken;
     IKaskadStrategy public immutable strategy;
 
-    /// @notice Stored assets — set by configureAssets
-    address[] internal _configuredAssets;
+    /// @notice Stored supplier assets (aTokens) — set by configureAssets
+    address[] internal _supplierAssets;
+    /// @notice Stored borrower assets (debtTokens) — set by configureAssets
+    address[] internal _borrowerAssets;
 
     constructor(
         address governor,
@@ -80,44 +85,65 @@ contract EmissionManager is
         rewardsController = rewardsController_;
     }
 
-    /// @notice Configure reward distribution for assets
-    /// @dev Only callable by governor/admin
+    /// @notice Configure reward distribution for supplier and borrower assets
+    /// @dev Applies emissionSplitBps: supplierAssets get splitBps%, borrowerAssets get (10000-splitBps)%
     function configureAssets(
-        address[] calldata assets
+        address[] calldata supplierAssets,
+        address[] calldata borrowerAssets
     ) external onlyRole(GOVERNOR_ROLE) {
         if (rewardsController == address(0)) revert ZeroAddress();
-        if (assets.length == 0) return;
 
-        // Store assets for use by notifyGrowthPoolReward
-        _configuredAssets = assets;
+        // Store arrays for use by rollover/boost functions
+        _supplierAssets = supplierAssets;
+        _borrowerAssets = borrowerAssets;
+
+        uint256 sLen = supplierAssets.length;
+        uint256 bLen = borrowerAssets.length;
+        if (sLen + bLen == 0) return;
 
         uint256 epochEmission = vault.epochEmission(current());
         if (epochEmission == 0) return;
 
-        uint88 emissionPerSecond = uint88(
-            epochEmission / DURATION / assets.length
-        );
-        uint32 distributionEnd = uint32(end(current() + 12));
+        uint88 supplierRate;
+        uint88 borrowerRate;
+        {
+            uint16 splitBps = strategy.emissionSplitBps();
+            uint256 supplierTotal = (epochEmission * splitBps) / 10000;
+            uint256 borrowerTotal = epochEmission - supplierTotal;
+            supplierRate = sLen > 0
+                ? uint88(supplierTotal / DURATION / sLen)
+                : 0;
+            borrowerRate = bLen > 0
+                ? uint88(borrowerTotal / DURATION / bLen)
+                : 0;
+        }
+
+        uint32 distEnd = uint32(end(current() + 12));
 
         RewardsDataTypes.RewardsConfigInput[]
             memory configs = new RewardsDataTypes.RewardsConfigInput[](
-                assets.length
+                sLen + bLen
             );
 
-        for (uint256 i = 0; i < assets.length; i++) {
-            configs[i] = RewardsDataTypes.RewardsConfigInput({
-                emissionPerSecond: emissionPerSecond,
-                totalSupply: 0,
-                distributionEnd: distributionEnd,
-                asset: assets[i],
-                reward: kskdToken,
-                transferStrategy: ITransferStrategyBase(address(0)),
-                rewardOracle: AggregatorInterface(address(0))
-            });
+        for (uint256 i = 0; i < sLen; ++i) {
+            configs[i] = _buildConfig(supplierAssets[i], supplierRate, distEnd);
+        }
+        for (uint256 i = 0; i < bLen; ++i) {
+            configs[sLen + i] = _buildConfig(
+                borrowerAssets[i],
+                borrowerRate,
+                distEnd
+            );
         }
 
         IRewardsController(rewardsController).configureAssets(configs);
-        emit RewardsConfigured(assets, emissionPerSecond, distributionEnd);
+        emit RewardsConfigured(
+            supplierAssets,
+            borrowerAssets,
+            supplierRate,
+            borrowerRate,
+            distEnd
+        );
     }
 
     /// @notice Distribute epoch emission to RewardsController
@@ -133,15 +159,12 @@ contract EmissionManager is
     }
 
     /// @notice Distribute epoch emission if not already distributed
-    /// @param epoch The epoch to distribute
-    /// @return distributed True if distribution happened, false if already distributed
     function maybeDistributeEpoch(
         uint256 epoch
     ) external onlyRole(DISTRIBUTOR_ROLE) returns (bool distributed) {
         if (vault.epochClaimed(epoch)) {
             return false;
         }
-        // Skip epochs with zero emission (e.g., after epoch 34)
         if (vault.epochEmission(epoch) == 0) {
             return false;
         }
@@ -149,20 +172,48 @@ contract EmissionManager is
         return true;
     }
 
-    /// @notice Check if epoch emission was already distributed
-    function isEpochDistributed(uint256 epoch) external view returns (bool) {
-        return vault.epochClaimed(epoch);
-    }
+    /// @notice Recalculate emissionPerSecond for current epoch including rollover + growth boost
+    /// @dev Applies split: suppliers get splitBps%, borrowers get (10000-splitBps)%
+    function updateEmissionWithRollover(
+        uint256 epoch,
+        uint256 rolloverAmount
+    ) external onlyRole(DISTRIBUTOR_ROLE) {
+        if (rewardsController == address(0)) revert ZeroAddress();
 
-    /// @notice Get current emission split from Strategy
-    /// @dev emissionSplitBps is now managed by Strategy, not EmissionManager
-    function emissionSplitBps() external view returns (uint16) {
-        return strategy.emissionSplitBps();
+        uint256 growthBoost = growthBoostForEpoch[epoch];
+        if (rolloverAmount == 0 && growthBoost == 0) return;
+
+        uint256 baseEmission = vault.epochEmission(epoch);
+        uint256 totalEmission = baseEmission + rolloverAmount + growthBoost;
+
+        uint256 numSupplier = _supplierAssets.length;
+        uint256 numBorrower = _borrowerAssets.length;
+        if (numSupplier + numBorrower == 0) return;
+
+        uint16 splitBps = strategy.emissionSplitBps();
+        uint256 supplierTotal = (totalEmission * splitBps) / 10000;
+        uint256 borrowerTotal = totalEmission - supplierTotal;
+
+        uint88 supplierRate = numSupplier > 0
+            ? uint88(supplierTotal / DURATION / numSupplier)
+            : 0;
+        uint88 borrowerRate = numBorrower > 0
+            ? uint88(borrowerTotal / DURATION / numBorrower)
+            : 0;
+
+        _setEmissionRateForGroup(_supplierAssets, supplierRate);
+        _setEmissionRateForGroup(_borrowerAssets, borrowerRate);
+
+        emit EmissionRateUpdated(
+            epoch,
+            baseEmission,
+            rolloverAmount + growthBoost,
+            supplierRate // emit supplier rate as primary indicator
+        );
     }
 
     /// @notice Notify EmissionManager that GrowthPool has sent tokens to RewardsController
-    /// @dev Computes additive rate boost using remaining epoch time and adds to current emissionPerSecond
-    ///      FIX for Issue #23: ensures distributed tokens are reflected in emission rate
+    /// @dev Applies split to additive rate boost using remaining epoch time
     function notifyGrowthPoolReward(
         uint256 amount
     ) external onlyRole(GROWTH_POOL_ROLE) {
@@ -172,8 +223,9 @@ contract EmissionManager is
         uint256 epoch = current();
         growthBoostForEpoch[epoch] += amount;
 
-        uint256 numAssets = _configuredAssets.length;
-        if (numAssets == 0) return;
+        uint256 numSupplier = _supplierAssets.length;
+        uint256 numBorrower = _borrowerAssets.length;
+        if (numSupplier + numBorrower == 0) return;
 
         // Calculate remaining time in current epoch
         uint256 epochEnd = end(epoch);
@@ -181,11 +233,43 @@ contract EmissionManager is
             ? epochEnd - block.timestamp
             : 1;
 
-        uint88 additionalRate = uint88(amount / remainingSeconds / numAssets);
+        // Apply split to the boost amount
+        uint16 splitBps = strategy.emissionSplitBps();
+        uint256 supplierBoost = (amount * splitBps) / 10000;
+        uint256 borrowerBoost = amount - supplierBoost;
 
-        _addRateToAssets(_configuredAssets, additionalRate);
+        uint88 supplierAdditionalRate = numSupplier > 0
+            ? uint88(supplierBoost / remainingSeconds / numSupplier)
+            : 0;
+        uint88 borrowerAdditionalRate = numBorrower > 0
+            ? uint88(borrowerBoost / remainingSeconds / numBorrower)
+            : 0;
 
-        emit GrowthPoolBoostApplied(epoch, amount, additionalRate);
+        // Add boost to current rates for each group
+        _addRateToAssets(_supplierAssets, supplierAdditionalRate);
+        _addRateToAssets(_borrowerAssets, borrowerAdditionalRate);
+
+        // Emit with supplier rate as primary indicator
+        emit GrowthPoolBoostApplied(epoch, amount, supplierAdditionalRate);
+    }
+
+    /// @notice Set absolute emission rate for a group of assets
+    function _setEmissionRateForGroup(
+        address[] storage assets,
+        uint88 rate
+    ) internal {
+        address[] memory rewards = new address[](1);
+        rewards[0] = kskdToken;
+        uint88[] memory rates = new uint88[](1);
+        rates[0] = rate;
+
+        for (uint256 i = 0; i < assets.length; ++i) {
+            IRewardsDistributor(rewardsController).setEmissionPerSecond(
+                assets[i],
+                rewards,
+                rates
+            );
+        }
     }
 
     /// @notice Add rate to current emission rate for a group of assets
@@ -196,7 +280,7 @@ contract EmissionManager is
         if (additionalRate == 0) return;
 
         for (uint256 i = 0; i < assets.length; ++i) {
-            (, uint256 currentRate, , ) = IRewardsController(rewardsController)
+            (, uint256 currentRate, , ) = IRewardsDistributor(rewardsController)
                 .getRewardsData(assets[i], kskdToken);
 
             uint88 newRate = uint88(currentRate) + additionalRate;
@@ -206,11 +290,49 @@ contract EmissionManager is
             uint88[] memory rates = new uint88[](1);
             rates[0] = newRate;
 
-            IRewardsController(rewardsController).setEmissionPerSecond(
+            IRewardsDistributor(rewardsController).setEmissionPerSecond(
                 assets[i],
                 rewards,
                 rates
             );
         }
+    }
+
+    /// @notice Build a RewardsConfigInput struct
+    function _buildConfig(
+        address asset,
+        uint88 rate,
+        uint32 distEnd
+    ) internal view returns (RewardsDataTypes.RewardsConfigInput memory) {
+        return
+            RewardsDataTypes.RewardsConfigInput({
+                emissionPerSecond: rate,
+                totalSupply: 0,
+                distributionEnd: distEnd,
+                asset: asset,
+                reward: kskdToken,
+                transferStrategy: ITransferStrategyBase(address(0)),
+                rewardOracle: AggregatorInterface(address(0))
+            });
+    }
+
+    /// @notice Check if epoch emission was already distributed
+    function isEpochDistributed(uint256 epoch) external view returns (bool) {
+        return vault.epochClaimed(epoch);
+    }
+
+    /// @notice Get current emission split from Strategy
+    function emissionSplitBps() external view returns (uint16) {
+        return strategy.emissionSplitBps();
+    }
+
+    /// @notice Get stored supplier assets
+    function getSupplierAssets() external view returns (address[] memory) {
+        return _supplierAssets;
+    }
+
+    /// @notice Get stored borrower assets
+    function getBorrowerAssets() external view returns (address[] memory) {
+        return _borrowerAssets;
     }
 }
