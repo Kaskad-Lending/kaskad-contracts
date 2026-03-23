@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {
+    ReentrancyGuard
+} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 import {IKaskadStrategy} from "../interfaces/IKaskadStrategy.sol";
 import {DecisionParams} from "../utils/DecisionParams.sol";
@@ -40,6 +42,7 @@ contract KaskadGovernor is
     );
     event EpochFinalized(uint256 indexed epoch, uint16[10] decisions);
     event EmissionManagerSet(address indexed emissionManager);
+    event EpochHookFailed(uint256 indexed epoch, address indexed hook);
 
     struct GovernorDecisionParams {
         uint16 minBps;
@@ -201,9 +204,14 @@ contract KaskadGovernor is
     }
 
     /// @notice Execute post-finalization hooks
+    /// @dev FIX Issue #31: wrapped in try-catch so hook failure never blocks finalization
     function _executeEpochHooks(uint256 epoch) internal {
         if (emissionManager != address(0)) {
-            IEmissionManager(emissionManager).maybeDistributeEpoch(epoch);
+            try
+                IEmissionManager(emissionManager).maybeDistributeEpoch(epoch)
+            {} catch {
+                emit EpochHookFailed(epoch, emissionManager);
+            }
         }
     }
 

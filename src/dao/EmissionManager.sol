@@ -196,7 +196,7 @@ contract EmissionManager is
         if (additionalRate == 0) return;
 
         for (uint256 i = 0; i < assets.length; ++i) {
-            (, uint256 currentRate, , ) = IRewardsDistributor(rewardsController)
+            (, uint256 currentRate, , ) = IRewardsController(rewardsController)
                 .getRewardsData(assets[i], kskdToken);
 
             uint88 newRate = uint88(currentRate) + additionalRate;
@@ -206,7 +206,7 @@ contract EmissionManager is
             uint88[] memory rates = new uint88[](1);
             rates[0] = newRate;
 
-            IRewardsDistributor(rewardsController).setEmissionPerSecond(
+            IRewardsController(rewardsController).setEmissionPerSecond(
                 assets[i],
                 rewards,
                 rates
