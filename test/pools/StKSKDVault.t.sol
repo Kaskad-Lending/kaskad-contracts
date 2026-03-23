@@ -104,22 +104,33 @@ contract StKSKDVaultTest is Test {
         vault.transfer(user, 1_000_000 ether);
         vm.stopPrank();
 
-        // Victim's entryTime should NOT have changed (FIX C-15)
+        // Weighted average entry: (oldEntry * 1 ether + now * 1_000_000 ether) / (1_000_001 ether)
+        // Entry shifts toward block.timestamp, but victim's original time is proportionally preserved
+        uint256 newEntry = vault.entryTime(user);
+        uint256 expectedEntry = (victimOriginalEntry *
+            1 ether +
+            block.timestamp *
+            1_000_000 ether) / (1_000_001 ether);
         assertEq(
-            vault.entryTime(user),
-            victimOriginalEntry,
-            "Entry time should not change"
+            newEntry,
+            expectedEntry,
+            "Entry time follows weighted average formula"
         );
 
-        // Victim's duration should still be ~365 days
+        // Victim's duration is proportionally preserved (not zeroed)
         uint256 victimDurationAfter = vault.holdingDuration(user);
-        assertEq(
+        assertGt(victimDurationAfter, 0, "Duration should not be zero");
+
+        // Duration is proportional to original share: ~365 days * 1/1_000_001
+        uint256 expectedMinDuration = (victimDurationBefore * 1 ether) /
+            (1_000_001 ether);
+        assertGe(
             victimDurationAfter,
-            victimDurationBefore,
-            "Duration should not change"
+            expectedMinDuration,
+            "Duration proportionally preserved"
         );
 
-        // Victim now has 1M + 1 ether tokens but keeps their time
+        // Victim now has 1M + 1 ether tokens
         assertEq(vault.balanceOf(user), 1_000_001 ether);
     }
 

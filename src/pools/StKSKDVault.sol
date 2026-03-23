@@ -3,8 +3,12 @@ pragma solidity ^0.8.24;
 
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {
+    SafeERC20
+} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {
+    ReentrancyGuard
+} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 
@@ -94,8 +98,9 @@ contract StKSKDVault is ERC20, ReentrancyGuard, Pausable, Ownable {
     }
 
     /// @notice Override _update to handle entry time on transfers
-    /// @dev FIX C-15: Receiver's entryTime is NOT diluted on transfer
-    ///      Only new recipients (entryTime == 0) get initialized to block.timestamp
+    /// @dev FIX C-15 + time-boost fix: weighted average entryTime on receiver
+    ///      Same formula as stake() — prevents gaming via large transfers
+    ///      to accounts with small balance but old entryTime
     function _update(
         address from,
         address to,
@@ -117,11 +122,18 @@ contract StKSKDVault is ERC20, ReentrancyGuard, Pausable, Ownable {
                 entryTime[from] = oldEntry + timeLost;
             }
 
-            // Only initialize entryTime for new recipients
-            if (entryTime[to] == 0) {
+            uint256 toOldShares = balanceOf(to);
+            if (toOldShares == 0 || entryTime[to] == 0) {
                 entryTime[to] = uint64(block.timestamp);
+            } else {
+                uint64 oldEntry = entryTime[to];
+                entryTime[to] = uint64(
+                    (uint256(oldEntry) *
+                        toOldShares +
+                        block.timestamp *
+                        amount) / (toOldShares + amount)
+                );
             }
-            // If entryTime[to] != 0, keep their existing accumulated time
         }
 
         super._update(from, to, amount);
