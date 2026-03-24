@@ -101,6 +101,11 @@ contract KaskadStrategy is
     /// @dev Prevents flash loan attacks - attacker cannot sync and vote in same tx
     uint256 public constant VOTING_COOLDOWN = 1 hours;
 
+    /// @notice Minimum position change (in BPS) to trigger cooldown reset
+    /// @dev FIX Issue #37: Prevents dust AToken transfers from zeroing TVL voting weight.
+    ///      Changes <= 1% do NOT reset the cooldown. Flash loans (large changes) still blocked.
+    uint256 public constant COOLDOWN_THRESHOLD_BPS = 100;
+
     IERC20 public immutable basketToken;
     KSKD public immutable kskd;
 
@@ -503,14 +508,43 @@ contract KaskadStrategy is
         address account,
         UserEpochState storage state
     ) internal {
+        uint256 oldCollateral = state.supplierBase;
+        uint256 oldDebt = state.borrowerBase;
+
         IPool pool = IPool(addressesProvider.getPool());
         (uint256 collateralBase, uint256 debtBase, , , uint256 userLtv, ) = pool
             .getUserAccountData(account);
         _updateSupplierState(state, collateralBase);
         _updateBorrowerState(state, debtBase, userLtv);
 
-        // Record sync timestamp for flash loan protection
-        state.lastSyncTimestamp = uint64(block.timestamp);
+        // FIX Issue #37: Only reset cooldown if position changed significantly (>1%)
+        // Prevents dust AToken transfers from zeroing out TVL voting weight
+        // while preserving flash loan protection for large position changes
+        bool significantChange = _isSignificantChange(
+            oldCollateral,
+            collateralBase
+        ) || _isSignificantChange(oldDebt, debtBase);
+
+        if (significantChange) {
+            state.lastSyncTimestamp = uint64(block.timestamp);
+        }
+    }
+
+    /// @notice Check if a value changed by more than COOLDOWN_THRESHOLD_BPS (1%)
+    /// @dev FIX Issue #37: Used by _snapshotPositions to filter dust transfers
+    /// @param oldVal Previous value
+    /// @param newVal New value
+    /// @return true if change is significant (strictly greater than threshold)
+    function _isSignificantChange(
+        uint256 oldVal,
+        uint256 newVal
+    ) internal pure returns (bool) {
+        if (oldVal == 0 && newVal == 0) return false;
+        if (oldVal == 0) return newVal > 0; // new position = always significant
+        if (newVal == 0) return true; // full withdrawal = always significant
+
+        uint256 delta = newVal > oldVal ? newVal - oldVal : oldVal - newVal;
+        return (delta * 10000) / oldVal > COOLDOWN_THRESHOLD_BPS;
     }
 
     function _rollUserEpoch(
