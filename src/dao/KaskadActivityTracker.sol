@@ -249,6 +249,10 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
     }
 
     /// @notice Initialize user index for all rewards if this is first interaction
+    /// @dev FIX Issue #26: uses getCurrentRewardIndex() instead of getRewardIndex()
+    ///      to capture the real-time calculated index, not the stale stored value.
+    ///      This prevents new users from being assigned a low userIndex and
+    ///      receiving excess rewards for emissions that occurred before they joined.
     function _initializeUserIndexIfNeeded(
         address user,
         address asset,
@@ -260,7 +264,11 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
             UserRewards storage ur = _userRewards[user][asset][reward];
 
             if (!ur.initialized) {
-                ur.userIndex = uint128(REWARDS.getRewardIndex(asset, reward));
+                // FIX #26: getCurrentRewardIndex computes the real-time index
+                // including pending emissions, without updating storage.
+                ur.userIndex = uint128(
+                    REWARDS.getCurrentRewardIndex(asset, reward)
+                );
                 ur.lastClaimedEpoch = uint64(currentEpoch);
                 ur.initialized = true;
             }
