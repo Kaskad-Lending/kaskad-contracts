@@ -70,11 +70,8 @@ contract KaskadRewardsController is
     mapping(uint256 => mapping(address => uint256))
         public recycledAmountPerEpoch;
 
-    // epoch => reward => recycled amount (rollover to next epoch)
+    // epoch => reward => recycled amount (from previous epoch's undistributed)
     mapping(uint256 => mapping(address => uint256)) public recycledForEpoch;
-
-    // epoch => whether rollover has been applied to emissionPerSecond
-    mapping(uint256 => bool) public rolloverApplied;
 
     event UndistributedAccumulated(
         uint256 indexed epoch,
@@ -193,20 +190,20 @@ contract KaskadRewardsController is
     }
 
     /// @notice Recalculate emissionPerSecond including rollover from previous epoch
-    /// @dev Uses Aave's setEmissionPerSecond. Rollover from epoch N-1 applied to epoch N.
+    /// @dev FIX #35: removed rolloverApplied boolean guard.
+    ///      _recalculateEmissionRate in EmissionManager is idempotent (absolute rate
+    ///      replacement), so repeated calls with the same or growing rollover are safe.
+    ///      This ensures late-arriving undistributed from subsequent claimers is included.
     function _updateEmissionRate(uint256 currentEpoch) internal {
         if (currentEpoch == 0) return;
 
-        uint256 targetEpoch = currentEpoch;
         address reward = address(KSKD_TOKEN);
-        uint256 rollover = recycledForEpoch[targetEpoch][reward];
+        uint256 rollover = recycledForEpoch[currentEpoch][reward];
 
         if (rollover == 0) return;
-        if (rolloverApplied[targetEpoch]) return;
-        rolloverApplied[targetEpoch] = true;
 
         IEmissionManager(EMISSION_MANAGER).updateEmissionWithRollover(
-            targetEpoch,
+            currentEpoch,
             rollover
         );
     }
