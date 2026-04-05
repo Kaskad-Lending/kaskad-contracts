@@ -40,6 +40,9 @@ contract EmissionManager is
 
     /// @notice Accumulated GrowthPool boost per epoch
     mapping(uint256 => uint256) public growthBoostForEpoch;
+    /// @notice FIX #32: Stores the rollover amount applied to each epoch so that
+    ///         notifyGrowthPoolReward can reuse it when recalculating the rate.
+    mapping(uint256 => uint256) public appliedRolloverForEpoch;
 
     address public rewardsController;
     KSKDEmissionVault public immutable vault;
@@ -173,16 +176,62 @@ contract EmissionManager is
     }
 
     /// @notice Recalculate emissionPerSecond for current epoch including rollover + growth boost
-    /// @dev Applies split: suppliers get splitBps%, borrowers get (10000-splitBps)%
+    /// @dev FIX #32: Stores rollover for reuse by notifyGrowthPoolReward, then delegates
+    ///      to shared _recalculateEmissionRate.
     function updateEmissionWithRollover(
         uint256 epoch,
         uint256 rolloverAmount
     ) external onlyRole(DISTRIBUTOR_ROLE) {
         if (rewardsController == address(0)) revert ZeroAddress();
 
+        // Persist rollover so notifyGrowthPoolReward can include it later
+        if (rolloverAmount > 0) {
+            appliedRolloverForEpoch[epoch] = rolloverAmount;
+        }
+
         uint256 growthBoost = growthBoostForEpoch[epoch];
         if (rolloverAmount == 0 && growthBoost == 0) return;
 
+        _recalculateEmissionRate(epoch, rolloverAmount);
+
+        uint256 baseEmission = vault.epochEmission(epoch);
+        emit EmissionRateUpdated(
+            epoch,
+            baseEmission,
+            rolloverAmount + growthBoost,
+            0
+        );
+    }
+
+    /// @notice Notify EmissionManager that GrowthPool has sent tokens to RewardsController
+    /// @dev FIX #32: Only records the boost amount and recalculates the absolute rate.
+    ///      No longer applies an incremental rate via _addRateToAssets — this was the
+    ///      source of the double-counting bug reported by the auditor.
+    function notifyGrowthPoolReward(
+        uint256 amount
+    ) external onlyRole(GROWTH_POOL_ROLE) {
+        if (rewardsController == address(0)) revert ZeroAddress();
+        if (amount == 0) return;
+
+        uint256 epoch = current();
+        growthBoostForEpoch[epoch] += amount;
+
+        // Recalculate absolute rate using stored rollover (may be 0 if rollover
+        // hasn't been applied yet for this epoch — that is correct).
+        _recalculateEmissionRate(epoch, appliedRolloverForEpoch[epoch]);
+
+        emit GrowthPoolBoostApplied(epoch, amount, 0);
+    }
+
+    /// @notice FIX #32: Shared idempotent rate recalculation
+    /// @dev Uses _setEmissionRateForGroup (absolute replacement), so repeated calls
+    ///      with the same inputs produce the same result — safe to call from both
+    ///      updateEmissionWithRollover and notifyGrowthPoolReward.
+    function _recalculateEmissionRate(
+        uint256 epoch,
+        uint256 rolloverAmount
+    ) internal {
+        uint256 growthBoost = growthBoostForEpoch[epoch];
         uint256 baseEmission = vault.epochEmission(epoch);
         uint256 totalEmission = baseEmission + rolloverAmount + growthBoost;
 
@@ -203,54 +252,6 @@ contract EmissionManager is
 
         _setEmissionRateForGroup(_supplierAssets, supplierRate);
         _setEmissionRateForGroup(_borrowerAssets, borrowerRate);
-
-        emit EmissionRateUpdated(
-            epoch,
-            baseEmission,
-            rolloverAmount + growthBoost,
-            supplierRate // emit supplier rate as primary indicator
-        );
-    }
-
-    /// @notice Notify EmissionManager that GrowthPool has sent tokens to RewardsController
-    /// @dev Applies split to additive rate boost using remaining epoch time
-    function notifyGrowthPoolReward(
-        uint256 amount
-    ) external onlyRole(GROWTH_POOL_ROLE) {
-        if (rewardsController == address(0)) revert ZeroAddress();
-        if (amount == 0) return;
-
-        uint256 epoch = current();
-        growthBoostForEpoch[epoch] += amount;
-
-        uint256 numSupplier = _supplierAssets.length;
-        uint256 numBorrower = _borrowerAssets.length;
-        if (numSupplier + numBorrower == 0) return;
-
-        // Calculate remaining time in current epoch
-        uint256 epochEnd = end(epoch);
-        uint256 remainingSeconds = epochEnd > block.timestamp
-            ? epochEnd - block.timestamp
-            : 1;
-
-        // Apply split to the boost amount
-        uint16 splitBps = strategy.emissionSplitBps();
-        uint256 supplierBoost = (amount * splitBps) / 10000;
-        uint256 borrowerBoost = amount - supplierBoost;
-
-        uint88 supplierAdditionalRate = numSupplier > 0
-            ? uint88(supplierBoost / remainingSeconds / numSupplier)
-            : 0;
-        uint88 borrowerAdditionalRate = numBorrower > 0
-            ? uint88(borrowerBoost / remainingSeconds / numBorrower)
-            : 0;
-
-        // Add boost to current rates for each group
-        _addRateToAssets(_supplierAssets, supplierAdditionalRate);
-        _addRateToAssets(_borrowerAssets, borrowerAdditionalRate);
-
-        // Emit with supplier rate as primary indicator
-        emit GrowthPoolBoostApplied(epoch, amount, supplierAdditionalRate);
     }
 
     /// @notice Set absolute emission rate for a group of assets
