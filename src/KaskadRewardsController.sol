@@ -227,15 +227,38 @@ contract KaskadRewardsController is
         return _assets[asset].availableRewards[uint128(index)];
     }
 
-    /// @notice Get the current reward index for an asset/reward pair
+    /// @notice Get the stored reward index for an asset/reward pair (may be stale)
     /// @param asset The asset address (aToken or debtToken)
     /// @param reward The reward token address
-    /// @return The current global reward index
+    /// @return The stored global reward index
     function getRewardIndex(
         address asset,
         address reward
     ) external view returns (uint256) {
         return _assets[asset].rewards[reward].index;
+    }
+
+    /// @notice FIX Issue #26: Get the CURRENT reward index including pending emissions
+    /// @dev Calculates the real-time index without updating storage.
+    ///      Uses point-in-time totalSupply for computation — this is safe because
+    ///      this function is only used to set the starting userIndex for NEW users,
+    ///      not to compute reward amounts. TWAB-based reward calculations in
+    ///      _processEpochsForReward remain unchanged.
+    function getCurrentRewardIndex(
+        address asset,
+        address reward
+    ) external view returns (uint256) {
+        RewardsDataTypes.RewardData storage rewardData = _assets[asset].rewards[
+            reward
+        ];
+        uint256 totalSupply = IScaledBalanceToken(asset).scaledTotalSupply();
+        uint256 assetUnit = 10 ** _assets[asset].decimals;
+        (, uint256 freshIndex) = _getAssetIndex(
+            rewardData,
+            totalSupply,
+            assetUnit
+        );
+        return freshIndex;
     }
 
     /// @notice Get the list of all configured assets

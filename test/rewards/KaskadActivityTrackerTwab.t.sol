@@ -534,6 +534,13 @@ contract TwabMockRewards {
         return indexByAsset[asset_];
     }
 
+    function getCurrentRewardIndex(
+        address asset_,
+        address
+    ) external view returns (uint256) {
+        return indexByAsset[asset_];
+    }
+
     function updateRewardIndexForTracker(
         address asset_,
         address,
