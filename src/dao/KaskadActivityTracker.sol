@@ -52,6 +52,23 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
     /// @notice Last epoch for which epoch start cumulative was recorded
     mapping(address => mapping(address => uint256)) public userTwabLastEpoch;
 
+    // ============ TotalSupply TWAB State ============
+    // FIX for Issue #39: track TWAB for totalSupply so index divisor matches user TWAB numerator
+
+    /// @notice Running cumulative of totalSupply × time (seconds) for each asset
+    mapping(address => uint256) public totalSupplyTimeCumulative;
+
+    /// @notice Timestamp of last totalSupply TWAB update for each asset
+    mapping(address => uint256) public totalSupplyTwabLastUpdate;
+
+    /// @notice Cumulative value at each epoch start boundary
+    /// asset => epochId => cumulative
+    mapping(address => mapping(uint256 => uint256))
+        public totalSupplyEpochStartCumulative;
+
+    /// @notice Last epoch for which totalSupply epoch start cumulative was recorded
+    mapping(address => uint256) public totalSupplyTwabLastEpoch;
+
     /// @dev Internal struct to pass processing context
     struct ProcessContext {
         address user;
@@ -143,11 +160,12 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         // 2. Snapshot previous epoch indices if needed (this updates global index)
         _maybeSnapshotPreviousEpoch(asset, currentEpoch, totalSupply);
 
-        // 2.5 Update TWAB accumulator (must be BEFORE _closeForAsset)
+        // 2.5 Update TWAB accumulators (must be BEFORE _closeForAsset)
         //     Records balance×time for fair per-epoch reward calculation.
         //     handleAction is called BEFORE balance update, so scaledBalanceOf
         //     returns the OLD balance. This correctly tracks what user held.
         _updateUserTwab(user, asset, currentEpoch);
+        _updateTotalSupplyTwab(asset, currentEpoch);
 
         // 2.6 Seal past epochs using TWAB-based reward calculation
         _closeForAsset(user, asset, currentEpoch);
@@ -254,6 +272,7 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         uint256 currentEpoch = current();
         for (uint256 i = 0; i < assets.length; ++i) {
             _updateUserTwab(user, assets[i], currentEpoch);
+            _updateTotalSupplyTwab(assets[i], currentEpoch);
             _closeForAsset(user, assets[i], currentEpoch);
         }
     }
@@ -403,9 +422,17 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         /* totalSupply - ignored, we fetch current value */
         uint256 currentEpoch
     ) internal {
-        // Fetch actual current totalSupply - it's already updated by the time handleAction is called
-        uint256 actualTotalSupply = IScaledBalanceToken(asset)
-            .scaledTotalSupply();
+        // FIX Issue #39: use TWAB totalSupply as index divisor
+        // This ensures Σ(TWAB_user_i) = TWAB_totalSupply, so 100% of rewards are distributed.
+        uint256 targetEpoch = currentEpoch - 1;
+        uint256 actualTotalSupply = _getTotalSupplyTwabForEpoch(
+            asset,
+            targetEpoch
+        );
+        // Fallback to point-in-time if TWAB not yet initialized
+        if (actualTotalSupply == 0) {
+            actualTotalSupply = IScaledBalanceToken(asset).scaledTotalSupply();
+        }
 
         // FIX Issue #41: Pass epoch end timestamp so the controller clamps
         // the index calculation to the epoch boundary
@@ -718,6 +745,84 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         } else {
             // Last update was before epoch end — catch up
             cumAtEnd = cumStored + currentBalance * (epochEnd - lastUpdate);
+        }
+
+        if (cumAtEnd <= cumAtStart) return 0;
+        return (cumAtEnd - cumAtStart) / DURATION;
+    }
+
+    /// @notice Update the totalSupply TWAB accumulator for an asset
+    function _updateTotalSupplyTwab(
+        address asset,
+        uint256 currentEpoch
+    ) internal {
+        uint256 currentTotalSupply = IScaledBalanceToken(asset)
+            .scaledTotalSupply();
+        uint256 lastUpdate = totalSupplyTwabLastUpdate[asset];
+
+        if (lastUpdate == 0) {
+            totalSupplyTwabLastUpdate[asset] = block.timestamp;
+            totalSupplyEpochStartCumulative[asset][currentEpoch] = 0;
+            totalSupplyTwabLastEpoch[asset] = currentEpoch;
+            return;
+        }
+
+        uint256 cumBefore = totalSupplyTimeCumulative[asset];
+        uint256 elapsed = block.timestamp - lastUpdate;
+
+        uint256 lastEpoch = totalSupplyTwabLastEpoch[asset];
+        if (currentEpoch > lastEpoch) {
+            for (uint256 e = lastEpoch + 1; e <= currentEpoch; e++) {
+                uint256 epochStart = EpochConfig.start(e);
+                totalSupplyEpochStartCumulative[asset][e] =
+                    cumBefore +
+                    currentTotalSupply *
+                    (epochStart - lastUpdate);
+            }
+            totalSupplyTwabLastEpoch[asset] = currentEpoch;
+        }
+
+        totalSupplyTimeCumulative[asset] =
+            cumBefore +
+            currentTotalSupply *
+            elapsed;
+        totalSupplyTwabLastUpdate[asset] = block.timestamp;
+    }
+
+    /// @notice Get time-weighted average totalSupply for an asset during a specific epoch
+    function _getTotalSupplyTwabForEpoch(
+        address asset,
+        uint256 epochId
+    ) internal view returns (uint256) {
+        uint256 lastUpdate = totalSupplyTwabLastUpdate[asset];
+        if (lastUpdate == 0) return 0;
+
+        uint256 epochStart = EpochConfig.start(epochId);
+        uint256 epochEnd = EpochConfig.end(epochId);
+        uint256 cumStored = totalSupplyTimeCumulative[asset];
+        uint256 lastEpoch = totalSupplyTwabLastEpoch[asset];
+        uint256 currentTotalSupply = IScaledBalanceToken(asset)
+            .scaledTotalSupply();
+
+        uint256 cumAtStart;
+        if (epochId <= lastEpoch) {
+            cumAtStart = totalSupplyEpochStartCumulative[asset][epochId];
+        } else if (lastUpdate <= epochStart) {
+            cumAtStart =
+                cumStored +
+                currentTotalSupply *
+                (epochStart - lastUpdate);
+        } else {
+            cumAtStart = 0;
+        }
+
+        uint256 cumAtEnd;
+        if (epochId + 1 <= lastEpoch) {
+            cumAtEnd = totalSupplyEpochStartCumulative[asset][epochId + 1];
+        } else if (lastUpdate >= epochEnd) {
+            cumAtEnd = cumStored - currentTotalSupply * (lastUpdate - epochEnd);
+        } else {
+            cumAtEnd = cumStored + currentTotalSupply * (epochEnd - lastUpdate);
         }
 
         if (cumAtEnd <= cumAtStart) return 0;
