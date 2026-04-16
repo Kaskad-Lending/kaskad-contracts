@@ -29,6 +29,11 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
     /// @notice Last recorded epoch for each asset/reward pair
     mapping(address => mapping(address => uint256)) public lastSnapshotEpoch;
 
+    /// @notice Cached epoch-start index for first user initialization
+    /// @dev Stores index + 1 so zero remains the uninitialized sentinel.
+    mapping(address => mapping(address => mapping(uint256 => uint256)))
+        internal _epochStartIndexCache;
+
     /// @notice User rewards tracking
     /// user => asset => reward => UserRewards
     mapping(address => mapping(address => mapping(address => UserRewards)))
@@ -152,13 +157,12 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         // 0. Update TWAP TVL accumulator (uses previous TVL, flash-loan resistant)
         _updateTvlAccumulator();
 
-        // 1. Initialize user index FIRST - before snapshot updates the global index
-        //    This ensures userIndex captures the index BEFORE the snapshot update,
-        //    so (snapshotIndex - userIndex) > 0 when claiming rewards.
-        _initializeUserIndexIfNeeded(user, asset, currentEpoch);
-
-        // 2. Snapshot previous epoch indices if needed (this updates global index)
+        // 1. Snapshot previous epoch indices if needed.
+        //    This also seeds the epoch-start cache used for first initialization.
         _maybeSnapshotPreviousEpoch(asset, currentEpoch, totalSupply);
+
+        // 2. Initialize new users from the cached epoch boundary index, not live storage.
+        _initializeUserIndexIfNeeded(user, asset, currentEpoch);
 
         // 2.5 Update TWAB accumulators (must be BEFORE _closeForAsset)
         //     Records balance×time for fair per-epoch reward calculation.
@@ -249,10 +253,7 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
     }
 
     /// @notice Initialize user index for all rewards if this is first interaction
-    /// @dev FIX Issue #26: uses getCurrentRewardIndex() instead of getRewardIndex()
-    ///      to capture the real-time calculated index, not the stale stored value.
-    ///      This prevents new users from being assigned a low userIndex and
-    ///      receiving excess rewards for emissions that occurred before they joined.
+    /// @dev Uses the cached epoch-start index so TWAB remains the only time-weighting factor.
     function _initializeUserIndexIfNeeded(
         address user,
         address asset,
@@ -264,10 +265,12 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
             UserRewards storage ur = _userRewards[user][asset][reward];
 
             if (!ur.initialized) {
-                // FIX #26: getCurrentRewardIndex computes the real-time index
-                // including pending emissions, without updating storage.
                 ur.userIndex = uint128(
-                    REWARDS.getCurrentRewardIndex(asset, reward)
+                    _getEpochStartIndexForInitialization(
+                        asset,
+                        reward,
+                        currentEpoch
+                    )
                 );
                 ur.lastClaimedEpoch = uint64(currentEpoch);
                 ur.initialized = true;
@@ -462,6 +465,7 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         for (uint256 e = startEpoch; e <= endEpoch; e++) {
             epochIndexSnapshot[asset][reward][e] = index;
             emit EpochIndexSnapshot(asset, reward, e, index);
+            _setEpochStartIndexCache(asset, reward, e + 1, index);
         }
 
         // Store (endEpoch + 1) so 0 remains the uninitialized sentinel
@@ -570,6 +574,45 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
 
         ur.userIndex = uint128(REWARDS.getRewardIndex(ctx.asset, reward));
         ur.lastClaimedEpoch = uint64(ctx.currentEpoch);
+    }
+
+    function _getEpochStartIndexForInitialization(
+        address asset,
+        address reward,
+        uint256 epochId
+    ) internal returns (uint256) {
+        uint256 cached = _epochStartIndexCache[asset][reward][epochId];
+        if (cached != 0) {
+            return cached - 1;
+        }
+
+        if (epochId > 0) {
+            uint256 previousEpochIndex = epochIndexSnapshot[asset][reward][
+                epochId - 1
+            ];
+            if (previousEpochIndex != 0) {
+                _setEpochStartIndexCache(
+                    asset,
+                    reward,
+                    epochId,
+                    previousEpochIndex
+                );
+                return previousEpochIndex;
+            }
+        }
+
+        uint256 index = REWARDS.getRewardIndex(asset, reward);
+        _setEpochStartIndexCache(asset, reward, epochId, index);
+        return index;
+    }
+
+    function _setEpochStartIndexCache(
+        address asset,
+        address reward,
+        uint256 epochId,
+        uint256 index
+    ) internal {
+        _epochStartIndexCache[asset][reward][epochId] = index + 1;
     }
 
     /// @notice Check if user is eligible for epoch (supplier OR borrower)
