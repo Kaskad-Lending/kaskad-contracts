@@ -19,6 +19,7 @@ contract KaskadActivityTrackerTest is Test {
     ERC20Mintable internal rewardToken;
     MockScaledBalanceToken internal asset;
     address internal user = address(0xB1);
+    address internal userB = address(0xB2);
 
     uint256 constant EPOCH_DURATION = 30 days;
 
@@ -258,6 +259,78 @@ contract KaskadActivityTrackerTest is Test {
 
         // Should have accrued for epoch 1
         assertGt(accrued_, 0, "Epoch 1 should have accrued (high uptime)");
+    }
+
+    function testHistoricalCallbackValuesDriveTwabExactly() public {
+        strategy.setSupplierEligibleSince(user, uint64(block.timestamp));
+        strategy.setSupplierEligibleSince(userB, uint64(block.timestamp));
+        strategy.setUptimeThresholds(8000, 5500);
+
+        asset.setBalance(user, 100 ether);
+        asset.setBalance(userB, 100 ether);
+        asset.setTotalSupply(200 ether);
+
+        vm.prank(address(rewards));
+        tracker.handleAction(address(asset), user, 200 ether, 100 ether);
+
+        vm.prank(address(rewards));
+        tracker.handleAction(address(asset), userB, 200 ether, 100 ether);
+
+        vm.warp(block.timestamp + 15 days);
+
+        uint256 oldSupply = asset.scaledTotalSupply();
+        uint256 oldUserBBalance = asset.scaledBalanceOf(userB);
+
+        asset.setBalance(userB, 0);
+        asset.setTotalSupply(100 ether);
+
+        vm.prank(address(rewards));
+        tracker.handleAction(
+            address(asset),
+            userB,
+            oldSupply,
+            oldUserBBalance
+        );
+
+        vm.warp(block.timestamp + 16 days);
+
+        vm.prank(address(rewards));
+        tracker.handleAction(address(asset), user, 100 ether, 100 ether);
+
+        vm.prank(address(rewards));
+        tracker.handleAction(address(asset), userB, 100 ether, 0);
+
+        address[] memory assets = new address[](1);
+        assets[0] = address(asset);
+        tracker.closeUserEpochs(assets, user);
+        tracker.closeUserEpochs(assets, userB);
+
+        uint256 accruedUser = rewards.accrued(
+            user,
+            address(asset),
+            address(rewardToken)
+        );
+        uint256 accruedUserB = rewards.accrued(
+            userB,
+            address(asset),
+            address(rewardToken)
+        );
+
+        assertEq(
+            accruedUser,
+            100 ether,
+            "user must receive the exact full-epoch TWAB reward"
+        );
+        assertEq(
+            accruedUserB,
+            50 ether,
+            "userB must receive the exact half-epoch TWAB reward"
+        );
+        assertEq(
+            accruedUser + accruedUserB,
+            150 ether,
+            "historical callback values must conserve the exact epoch TWAB sum"
+        );
     }
 }
 
