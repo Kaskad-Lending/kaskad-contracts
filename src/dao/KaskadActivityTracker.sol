@@ -150,7 +150,7 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         address asset,
         address user,
         uint256 totalSupply,
-        uint256
+        uint256 userBalance
     ) external onlyRewardsController {
         uint256 currentEpoch = current();
 
@@ -165,11 +165,8 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         _initializeUserIndexIfNeeded(user, asset, currentEpoch);
 
         // 2.5 Update TWAB accumulators (must be BEFORE _closeForAsset)
-        //     Records balance×time for fair per-epoch reward calculation.
-        //     handleAction is called BEFORE balance update, so scaledBalanceOf
-        //     returns the OLD balance. This correctly tracks what user held.
-        _updateUserTwab(user, asset, currentEpoch);
-        _updateTotalSupplyTwab(asset, currentEpoch);
+        _updateUserTwab(user, asset, currentEpoch, userBalance);
+        _updateTotalSupplyTwab(asset, currentEpoch, totalSupply);
 
         // 2.6 Seal past epochs using TWAB-based reward calculation
         _closeForAsset(user, asset, currentEpoch);
@@ -710,13 +707,23 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         address asset,
         uint256 currentEpoch
     ) internal {
-        uint256 currentBalance = IScaledBalanceToken(asset).scaledBalanceOf(
-            user
+        _updateUserTwab(
+            user,
+            asset,
+            currentEpoch,
+            IScaledBalanceToken(asset).scaledBalanceOf(user)
         );
+    }
+
+    function _updateUserTwab(
+        address user,
+        address asset,
+        uint256 currentEpoch,
+        uint256 currentBalance
+    ) internal {
         uint256 lastUpdate = userTwabLastUpdate[user][asset];
 
         if (lastUpdate == 0) {
-            // First interaction — initialize
             userTwabLastUpdate[user][asset] = block.timestamp;
             userEpochStartCumulative[user][asset][currentEpoch] = 0;
             userTwabLastEpoch[user][asset] = currentEpoch;
@@ -726,7 +733,6 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         uint256 cumBefore = userBalTimeCumulative[user][asset];
         uint256 elapsed = block.timestamp - lastUpdate;
 
-        // Record epoch start cumulatives for each crossed epoch boundary
         uint256 lastEpoch = userTwabLastEpoch[user][asset];
         if (currentEpoch > lastEpoch) {
             for (uint256 e = lastEpoch + 1; e <= currentEpoch; e++) {
@@ -739,7 +745,6 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
             userTwabLastEpoch[user][asset] = currentEpoch;
         }
 
-        // Update cumulative
         userBalTimeCumulative[user][asset] =
             cumBefore +
             currentBalance *
@@ -807,8 +812,18 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         address asset,
         uint256 currentEpoch
     ) internal {
-        uint256 currentTotalSupply = IScaledBalanceToken(asset)
-            .scaledTotalSupply();
+        _updateTotalSupplyTwab(
+            asset,
+            currentEpoch,
+            IScaledBalanceToken(asset).scaledTotalSupply()
+        );
+    }
+
+    function _updateTotalSupplyTwab(
+        address asset,
+        uint256 currentEpoch,
+        uint256 currentTotalSupply
+    ) internal {
         uint256 lastUpdate = totalSupplyTwabLastUpdate[asset];
 
         if (lastUpdate == 0) {
