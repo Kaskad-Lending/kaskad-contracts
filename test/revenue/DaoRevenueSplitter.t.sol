@@ -21,7 +21,7 @@ contract DaoRevenueSplitterTest is BaseTest {
         toks[0] = address(token18);
         basket = new Basket4626("Basket", "BASK", toks, oracle, adminAddr);
         oracle.setAssetPrice(address(token18), 1e8);
-        splitter = new DaoRevenueSplitter(basket, adminAddr, treasuryAddr, coreWallet, supplyAdjustmentAddr, 6000, 500);
+        splitter = new DaoRevenueSplitter(basket, adminAddr, treasuryAddr, coreWallet, supplyAdjustmentAddr);
         strategy = new MockStrategyShares();
         token18.mint(address(this), 100 ether);
         token18.approve(address(basket), type(uint256).max);
@@ -30,13 +30,6 @@ contract DaoRevenueSplitterTest is BaseTest {
         uint256[] memory amts = new uint256[](1);
         amts[0] = 100 ether;
         basket.depositBasket(tkns, amts, address(this));
-    }
-
-    function testSettersBounds() public {
-        vm.expectRevert(DaoRevenueSplitter.RangeOutOfBounds.selector);
-        splitter.setCashflowToVotersBps(9000);
-        splitter.setCashflowToVotersBps(7000);
-        assertEq(splitter.cashflowToVotersBps(), 7000);
     }
 
     function testSplitUsesStrategyParamsAlways() public {
@@ -51,7 +44,7 @@ contract DaoRevenueSplitterTest is BaseTest {
 
     function testSplitRevertsWithoutStrategy() public {
         DaoRevenueSplitter fresh =
-            new DaoRevenueSplitter(basket, address(this), treasuryAddr, coreWallet, supplyAdjustmentAddr, 5000, 500);
+            new DaoRevenueSplitter(basket, address(this), treasuryAddr, coreWallet, supplyAdjustmentAddr);
         basket.approve(address(fresh), 100);
         vm.expectRevert(DaoRevenueSplitter.ZeroAddress.selector);
         fresh.split(100, receiver);
@@ -63,12 +56,6 @@ contract DaoRevenueSplitterTest is BaseTest {
         basket.approve(address(splitter), amount);
         splitter.split(amount, receiver);
         assertEq(basket.balanceOf(receiver), (amount * strategy.cashflowToVotersBpsGov()) / 10000);
-    }
-
-    function testSetCashflowUnauthorized() public {
-        vm.prank(address(0xB));
-        vm.expectRevert();
-        splitter.setCashflowToVotersBps(6000);
     }
 
     function testInitializeOnlyOnce() public {
@@ -180,8 +167,7 @@ contract DaoRevenueSplitterOverflowTest is BaseTest {
         toks[0] = address(token18);
         basket = new Basket4626("Basket", "BASK", toks, oracle, address(this));
         oracle.setAssetPrice(address(token18), 1e8);
-        splitter =
-            new DaoRevenueSplitter(basket, address(this), treasuryAddr, coreWallet, supplyAdjustmentAddr, 6000, 500);
+        splitter = new DaoRevenueSplitter(basket, address(this), treasuryAddr, coreWallet, supplyAdjustmentAddr);
         strategy = new MockStrategyOverflow();
         splitter.initialize(address(strategy));
 

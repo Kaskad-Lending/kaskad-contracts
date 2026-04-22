@@ -31,7 +31,9 @@ contract KSKDEmissionVault is Initializable, AccessControl, EpochConfig {
     event EmissionPulled(uint256 indexed epoch, address indexed to, uint256 amount);
     event Initialized(address indexed kskd, uint256 emissionPool, uint256 tgeTimestamp);
 
-    constructor(uint256 epochStartTimestamp) EpochConfig(epochStartTimestamp) {}
+    constructor(uint256 epochStartTimestamp, uint256 epochDuration) EpochConfig(epochStartTimestamp, epochDuration) {
+        _grantRole(DEFAULT_ADMIN_ROLE, msg.sender);
+    }
 
     /// @notice Initialize vault after KSKD tokens are minted to this address (one-time)
     /// @param kskd_ The KSKD token address

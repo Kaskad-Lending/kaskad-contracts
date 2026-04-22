@@ -42,22 +42,19 @@ contract KaskadRewardsController is
 
     IKaskadActivityTracker public activityTracker;
 
-    // epoch => reward => undistributed amount
+    // epoch => reward => undistributed amount recorded during that epoch
     mapping(uint256 => mapping(address => uint256)) public undistributedPerEpoch;
 
-    // FIX #35: Delta-based recycling — tracks how much has been processed (replaces bool epochRecycled)
-    mapping(uint256 => mapping(address => uint256)) public recycledAmountPerEpoch;
-
-    // epoch => reward => recycled amount (from previous epoch's undistributed)
+    // epoch => reward => cumulative rollover budget assigned to that epoch
     mapping(uint256 => mapping(address => uint256)) public recycledForEpoch;
 
     event UndistributedAccumulated(uint256 indexed epoch, address indexed reward, uint256 amount);
-    event UndistributedRecycled(uint256 indexed epoch, address indexed reward, uint256 toNextEpoch, uint256 toBurn);
-
-    error EpochNotFinished();
-    error NothingToRecycle();
+    event UndistributedRecycled(
+        uint256 indexed epoch, uint256 indexed targetEpoch, address indexed reward, uint256 toNextEpoch, uint256 toBurn
+    );
 
     mapping(address => address) internal _underlyingByAToken;
+    uint256 public nextEpochToProcess;
 
     event ActivityTrackerSet(address indexed tracker);
 
@@ -93,8 +90,9 @@ contract KaskadRewardsController is
         address strategy,
         address kskdToken,
         uint256 epochStartTimestamp,
+        uint256 epochDuration,
         address pauser
-    ) RewardsDistributor(emissionManager) EpochConfig(epochStartTimestamp) {
+    ) RewardsDistributor(emissionManager) EpochConfig(epochStartTimestamp, epochDuration) {
         if (oracle == address(0)) revert OracleZeroAddress();
         if (strategy == address(0)) revert OracleZeroAddress();
         if (kskdToken == address(0)) revert OracleZeroAddress();
@@ -113,53 +111,60 @@ contract KaskadRewardsController is
         emit ActivityTrackerSet(tracker);
     }
 
-    /// @notice Auto-distribute epoch emission if needed and recycle previous epoch
-    /// @dev Called before claims to ensure rewards are funded
-    function _maybeDistributePreviousEpoch() internal {
+    /// @notice Catch up finished epochs, distribute missed emissions, and apply rollover to the live epoch.
+    /// @dev Runs on claims and reward-bearing asset actions so the system self-heals without a keeper.
+    function _syncEpochs() internal {
         uint256 currentEpoch = current();
-        if (currentEpoch == 0) return;
+        while (nextEpochToProcess < currentEpoch) {
+            _processFinishedEpoch(nextEpochToProcess, currentEpoch);
+            unchecked {
+                ++nextEpochToProcess;
+            }
+        }
 
-        uint256 prevEpoch = currentEpoch - 1;
-
-        // Auto-recycle previous epoch's undistributed (delta-based, idempotent)
-        _autoRecycleEpoch(prevEpoch);
-
-        IEmissionManager(EMISSION_MANAGER).maybeDistributeEpoch(prevEpoch);
-
-        // Update emission rate with rollover from recycled amounts
         _updateEmissionRate(currentEpoch);
     }
 
-    /// @notice FIX #35: Delta-based recycling — processes only new undistributed since last call
-    /// @param epoch The epoch to recycle
-    function _autoRecycleEpoch(uint256 epoch) internal {
+    /// @notice Permissionless fallback in case off-chain automation wants to pre-sync epochs proactively.
+    function syncEpochs() external nonReentrant {
+        _syncEpochs();
+    }
+
+    function _processFinishedEpoch(uint256 epoch, uint256 currentEpoch) internal {
+        IEmissionManager(EMISSION_MANAGER).maybeDistributeEpoch(epoch);
+        _autoRecycleEpoch(epoch, currentEpoch);
+    }
+
+    /// @notice Recycle the finished epoch bucket into the next live rollover target.
+    function _autoRecycleEpoch(uint256 epoch, uint256 currentEpoch) internal {
         address reward = address(KSKD_TOKEN);
 
         uint256 undistributed = undistributedPerEpoch[epoch][reward];
-        uint256 alreadyRecycled = recycledAmountPerEpoch[epoch][reward];
-        if (undistributed <= alreadyRecycled) return; // nothing new to process
-
-        uint256 delta = undistributed - alreadyRecycled;
-        recycledAmountPerEpoch[epoch][reward] = undistributed;
+        if (undistributed == 0) return;
 
         uint16 toNextEpochBps = STRATEGY.undistributedToNextEpochBps();
-        uint256 toNextEpoch = (delta * toNextEpochBps) / 10000;
-        uint256 toBurn = delta - toNextEpoch;
-
-        if (toNextEpoch > 0) {
-            recycledForEpoch[epoch + 1][reward] += toNextEpoch;
+        uint256 toNextEpoch = (undistributed * toNextEpochBps) / 10000;
+        uint256 toBurn = undistributed - toNextEpoch;
+        uint256 targetEpoch = epoch + 1;
+        if (targetEpoch < currentEpoch) {
+            targetEpoch = currentEpoch;
         }
 
-        // Burn the rest
+        if (toNextEpoch > 0) {
+            recycledForEpoch[targetEpoch][reward] += toNextEpoch;
+        }
+
         if (toBurn > 0) {
             KSKD_TOKEN.burn(toBurn);
         }
 
-        emit UndistributedRecycled(epoch, reward, toNextEpoch, toBurn);
+        delete undistributedPerEpoch[epoch][reward];
+
+        emit UndistributedRecycled(epoch, targetEpoch, reward, toNextEpoch, toBurn);
     }
 
     /// @notice Recalculate emissionPerSecond including rollover from previous epoch
-    /// @dev FIX #35: removed rolloverApplied boolean guard.
+    /// @dev FIX auditor race-condition: removed rolloverApplied boolean guard.
     ///      _recalculateEmissionRate in EmissionManager is idempotent (absolute rate
     ///      replacement), so repeated calls with the same or growing rollover are safe.
     ///      This ensures late-arriving undistributed from subsequent claimers is included.
@@ -276,42 +281,12 @@ contract KaskadRewardsController is
         rewardData.usersData[user].accrued = SafeCast.toUint128(newAccrued);
     }
 
-    /// @notice Record undistributed rewards for an epoch (called by ActivityTracker)
-    function recordUndistributed(uint256 epoch, address reward, uint256 amount) external onlyActivityTracker {
+    /// @notice Record undistributed rewards into the active epoch bucket.
+    function recordUndistributed(address reward, uint256 amount) external onlyActivityTracker {
         if (amount == 0) return;
+        uint256 epoch = current();
         undistributedPerEpoch[epoch][reward] += amount;
         emit UndistributedAccumulated(epoch, reward, amount);
-    }
-
-    /// @notice Recycle undistributed rewards from a finished epoch
-    /// @param epoch The epoch to recycle
-    /// @param reward The reward token address
-    /// @dev Permissionless - anyone can call after epoch ends
-    ///      Split: UNDISTRIBUTED_TO_NEXT_EPOCH_BPS to next epoch, rest to burn
-    /// @notice FIX #35: Delta-based manual recycling — permissionless, handles late undistributed
-    function recycleUndistributed(uint256 epoch, address reward) external nonReentrant {
-        if (epoch >= current()) revert EpochNotFinished();
-
-        uint256 undistributed = undistributedPerEpoch[epoch][reward];
-        uint256 alreadyRecycled = recycledAmountPerEpoch[epoch][reward];
-        if (undistributed <= alreadyRecycled) revert NothingToRecycle();
-
-        uint256 delta = undistributed - alreadyRecycled;
-        recycledAmountPerEpoch[epoch][reward] = undistributed;
-
-        uint16 toNextEpochBps = STRATEGY.undistributedToNextEpochBps();
-        uint256 toNextEpoch = (delta * toNextEpochBps) / 10000;
-        uint256 toBurn = delta - toNextEpoch;
-
-        if (toNextEpoch > 0) {
-            recycledForEpoch[epoch + 1][reward] += toNextEpoch;
-        }
-
-        if (toBurn > 0) {
-            KSKD_TOKEN.burn(toBurn);
-        }
-
-        emit UndistributedRecycled(epoch, reward, toNextEpoch, toBurn);
     }
 
     /// @notice Get recycled amount for an epoch and reward
@@ -324,7 +299,7 @@ contract KaskadRewardsController is
         return undistributedPerEpoch[epoch][reward];
     }
 
-    /// @notice FIX Issue #28: Epoch-boundary-aware index update
+    /// @notice FIX Issue #41: Epoch-boundary-aware index update
     /// @param epochEndTimestamp The end timestamp of the epoch being snapshotted.
     ///        If non-zero and block.timestamp > epochEndTimestamp, computes index
     ///        only up to epochEndTimestamp and clamps lastUpdateTimestamp there.
@@ -335,7 +310,6 @@ contract KaskadRewardsController is
         returns (uint256)
     {
         RewardsDataTypes.RewardData storage rewardData = _assets[asset].rewards[reward];
-
         uint256 assetUnit = 10 ** _assets[asset].decimals;
 
         uint256 oldLastUpdate = rewardData.lastUpdateTimestamp;
@@ -350,6 +324,10 @@ contract KaskadRewardsController is
         }
 
         // ---- Epoch-boundary clamped update ----
+        // Compute index delta ONLY for time within the completed epoch:
+        //   [lastUpdateTimestamp, epochEndTimestamp)
+        // Then set lastUpdateTimestamp = epochEndTimestamp so the next epoch
+        // starts accumulating from the correct boundary.
         uint256 oldIndex = rewardData.index;
         uint256 emissionPerSecond = rewardData.emissionPerSecond;
         uint256 distributionEnd = rewardData.distributionEnd;
@@ -371,7 +349,8 @@ contract KaskadRewardsController is
             return newIndex;
         }
 
-        // No emissions to add, but still advance timestamp to epoch boundary
+        // No emissions to add (e.g., zero totalSupply or emissionPerSecond),
+        // but still advance timestamp to epoch boundary
         rewardData.lastUpdateTimestamp = uint32(clampedTs);
         return oldIndex;
     }
@@ -383,7 +362,7 @@ contract KaskadRewardsController is
         returns (uint256)
     {
         if (to == address(0)) revert InvalidToAddress();
-        _maybeDistributePreviousEpoch();
+        _syncEpochs();
         if (address(activityTracker) != address(0)) {
             activityTracker.closeUserEpochs(assets, msg.sender);
         }
@@ -396,7 +375,7 @@ contract KaskadRewardsController is
         whenNotPaused
         returns (uint256)
     {
-        _maybeDistributePreviousEpoch();
+        _syncEpochs();
         if (address(activityTracker) != address(0)) {
             activityTracker.closeUserEpochs(assets, msg.sender);
         }
@@ -410,7 +389,7 @@ contract KaskadRewardsController is
         returns (address[] memory, uint256[] memory)
     {
         if (to == address(0)) revert InvalidToAddress();
-        _maybeDistributePreviousEpoch();
+        _syncEpochs();
         if (address(activityTracker) != address(0)) {
             activityTracker.closeUserEpochs(assets, msg.sender);
         }
@@ -423,7 +402,7 @@ contract KaskadRewardsController is
         whenNotPaused
         returns (address[] memory, uint256[] memory)
     {
-        _maybeDistributePreviousEpoch();
+        _syncEpochs();
         if (address(activityTracker) != address(0)) {
             activityTracker.closeUserEpochs(assets, msg.sender);
         }
@@ -571,6 +550,7 @@ contract KaskadRewardsController is
     }
 
     function handleAction(address user, uint256 totalSupply, uint256 userBalance) external override {
+        _syncEpochs();
         if (address(activityTracker) != address(0)) {
             activityTracker.handleAction(msg.sender, user, totalSupply, userBalance);
         }

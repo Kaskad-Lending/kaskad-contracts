@@ -31,7 +31,7 @@ contract KaskadStrategyTest is BaseTest {
         vToken.mint(address(this), 500 ether);
         pool.setAccountData(user, 150 * 1e8, 80 * 1e8, 2000);
         mockGov = new MockGovernorStrategy();
-        strategy = new KaskadStrategy(basket, kskd, provider, timelock, block.timestamp);
+        strategy = new KaskadStrategy(basket, kskd, provider, timelock, block.timestamp, 30 days);
         strategy.initialize(KaskadGovernor(address(mockGov)), address(0xBEEF));
     }
 
@@ -115,7 +115,7 @@ contract KaskadStrategyTest is BaseTest {
     }
 
     function testInitializeOnlyOnce() public {
-        KaskadStrategy fresh = new KaskadStrategy(basket, kskd, provider, timelock, block.timestamp);
+        KaskadStrategy fresh = new KaskadStrategy(basket, kskd, provider, timelock, block.timestamp, 30 days);
         fresh.initialize(KaskadGovernor(address(mockGov)), address(0x99));
         // Second call should revert (Initializable)
         vm.expectRevert();

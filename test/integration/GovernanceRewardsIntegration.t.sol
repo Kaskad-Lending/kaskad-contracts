@@ -29,8 +29,9 @@ contract StrategyWithCustomWeight is KaskadStrategy {
         KSKD kskd_,
         IPoolAddressesProvider provider_,
         address admin_,
-        uint256 epochStartTimestamp
-    ) KaskadStrategy(basketToken_, kskd_, provider_, admin_, epochStartTimestamp) {}
+        uint256 epochStartTimestamp,
+        uint256 epochDuration
+    ) KaskadStrategy(basketToken_, kskd_, provider_, admin_, epochStartTimestamp, epochDuration) {}
 
     function setVotingWeightFor(address account, uint256 weight) external onlyRole(DEFAULT_ADMIN_ROLE) {
         customWeight[account] = weight;
@@ -42,6 +43,7 @@ contract StrategyWithCustomWeight is KaskadStrategy {
 }
 
 contract GovernanceRewardsIntegrationTest is BaseTest {
+    uint256 constant EPOCH_DURATION = 30 days;
     address internal user1 = address(0x100);
     address internal user2 = address(0x200);
 
@@ -58,8 +60,10 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
         return false;
     }
 
-    /// @dev Mock EmissionManager function for rollover
-    function updateEmissionWithRollover(uint256, uint256) external {}
+    /// @dev Mock EmissionManager function for testing (issue #38 delta recycling)
+    function updateEmissionWithRollover(uint256, uint256) external {
+        // no-op for testing
+    }
 
     function setUp() public override {
         vm.warp(1_000_000);
@@ -73,16 +77,22 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
         aToken.mint(address(0xdead), 850 ether);
 
         kskd = new KSKD("Kaskad", "KSKD", address(this), address(this), address(this), address(this));
-        strategy = new StrategyWithCustomWeight(token18, kskd, provider, address(this), block.timestamp);
-        governor = new KaskadGovernor(strategy, address(this), block.timestamp);
+        strategy = new StrategyWithCustomWeight(token18, kskd, provider, address(this), block.timestamp, EPOCH_DURATION);
+        governor = new KaskadGovernor(strategy, address(this), block.timestamp, EPOCH_DURATION);
 
         rewards = new KaskadRewardsController(
-            address(this), address(oracle), address(strategy), address(kskd), block.timestamp, address(this)
+            address(this),
+            address(oracle),
+            address(strategy),
+            address(kskd),
+            block.timestamp,
+            EPOCH_DURATION,
+            address(this)
         );
 
         strategy.initialize(governor, address(0xBEEF));
 
-        tracker = new KaskadActivityTracker(strategy, rewards, block.timestamp);
+        tracker = new KaskadActivityTracker(strategy, rewards, block.timestamp, EPOCH_DURATION);
         strategy.setActivityTracker(address(tracker));
         rewards.initialize(address(tracker));
 
@@ -117,7 +127,7 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
         vm.prank(user2);
         governor.vote(DecisionParams.Decision.TVL_MIN_SUPPLY_USD, 110);
 
-        vm.warp(epochEnd + 8 days);
+        vm.warp(epochEnd + governor.VOTING_WINDOW() + 1);
         uint16[10] memory results = governor.finalizeEpoch(0);
 
         assertEq(results[0], 106);
@@ -144,7 +154,7 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
         vm.prank(user2);
         governor.vote(DecisionParams.Decision.TVL_MIN_SUPPLY_USD, 85);
 
-        vm.warp(epochEnd + 8 days);
+        vm.warp(epochEnd + governor.VOTING_WINDOW() + 1);
         governor.finalizeEpoch(0);
         assertEq(strategy.supplierDepositMinUsd(), uint256(85) * 1e8);
 
@@ -209,6 +219,6 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
         assertEq(claimed2, 0);
         assertEq(kskd.balanceOf(user1), claimed1);
         assertEq(kskd.balanceOf(user2), 0);
-        assertGt(rewards.getUndistributed(1, address(kskd)), 0);
+        assertGt(rewards.getUndistributed(2, address(kskd)), 0);
     }
 }

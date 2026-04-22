@@ -22,8 +22,7 @@ contract DaoRevenueSplitter is Initializable, ReentrancyGuard, Pausable, AccessC
     event SplitExecuted(
         uint256 amountIn, uint256 toVoters, uint256 toBuyback, uint256 toTreasury, uint256 toCoreFunding
     );
-    event CashflowToVotersUpdated(uint16 bps);
-    event CoreFundingUpdated(uint16 bps);
+
     event TreasuryUpdated(address treasury);
     event CoreFundingWalletUpdated(address wallet);
     event SupplyAdjustmentUpdated(address supplyAdjustment);
@@ -35,17 +34,12 @@ contract DaoRevenueSplitter is Initializable, ReentrancyGuard, Pausable, AccessC
     address public coreFundingWallet;
     address public supplyAdjustment;
 
-    uint16 public cashflowToVotersBps;
-    uint16 public coreFundingBps;
-
     constructor(
         Basket4626 basket_,
         address admin_,
         address treasury_,
         address coreFundingWallet_,
-        address supplyAdjustment_,
-        uint16 cashflowToVotersBps_,
-        uint16 coreFundingBps_
+        address supplyAdjustment_
     ) {
         if (address(basket_) == address(0)) revert ZeroAddress();
         if (admin_ == address(0) || treasury_ == address(0) || coreFundingWallet_ == address(0)) revert ZeroAddress();
@@ -57,35 +51,12 @@ contract DaoRevenueSplitter is Initializable, ReentrancyGuard, Pausable, AccessC
         supplyAdjustment = supplyAdjustment_;
 
         _grantRole(DEFAULT_ADMIN_ROLE, admin_);
-
-        _setCashflowToVotersBps(cashflowToVotersBps_);
-        _setCoreFundingBps(coreFundingBps_);
     }
 
     /// @notice Initialize with strategy (one-time)
     function initialize(address strategy_) external initializer {
         if (strategy_ == address(0)) revert ZeroAddress();
         strategy = IKaskadStrategy(strategy_);
-    }
-
-    function _setCashflowToVotersBps(uint16 bps) internal {
-        if (bps < DAO_TVL_INCENTIVES_SHARE_BPS_MIN || bps > DAO_TVL_INCENTIVES_SHARE_BPS_MAX) revert RangeOutOfBounds();
-        cashflowToVotersBps = bps;
-        emit CashflowToVotersUpdated(bps);
-    }
-
-    function _setCoreFundingBps(uint16 bps) internal {
-        if (bps < DAO_KASPA_CORE_SHARE_BPS_MIN || bps > DAO_KASPA_CORE_SHARE_BPS_MAX) revert RangeOutOfBounds();
-        coreFundingBps = bps;
-        emit CoreFundingUpdated(bps);
-    }
-
-    function setCashflowToVotersBps(uint16 bps) external onlyRole(DEFAULT_ADMIN_ROLE) {
-        _setCashflowToVotersBps(bps);
-    }
-
-    function setCoreFundingBps(uint16 bps) external onlyRole(DEFAULT_ADMIN_ROLE) {
-        _setCoreFundingBps(bps);
     }
 
     function setCoreFundingWallet(address wallet) external onlyRole(DEFAULT_ADMIN_ROLE) {

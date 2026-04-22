@@ -60,6 +60,8 @@ contract KaskadStrategy is Initializable, ReentrancyGuard, AccessControl, IKaska
         address indexed account, uint256 indexed epoch, uint256 collateralBase, uint256 debtBase
     );
     event ActivityTrackerSet(address indexed tracker);
+    event CooldownReset(address indexed user, uint64 timestamp);
+    event CooldownSkipped(address indexed user, uint256 deltaBps);
 
     uint256 private constant PRECISION = 1e18;
 
@@ -67,9 +69,8 @@ contract KaskadStrategy is Initializable, ReentrancyGuard, AccessControl, IKaska
     /// @dev Prevents flash loan attacks - attacker cannot sync and vote in same tx
     uint256 public constant VOTING_COOLDOWN = 1 hours;
 
-    /// @notice Minimum position change (in BPS) to trigger cooldown reset
-    /// @dev FIX Issue #37: Prevents dust AToken transfers from zeroing TVL voting weight.
-    ///      Changes <= 1% do NOT reset the cooldown. Flash loans (large changes) still blocked.
+    /// @notice FIX Issue #37: Minimum position change (in BPS) to trigger cooldown reset
+    /// @dev 100 BPS = 1%. Changes <= 1% do NOT reset the cooldown.
     uint256 public constant COOLDOWN_THRESHOLD_BPS = 100;
 
     IERC20 public immutable basketToken;
@@ -134,8 +135,9 @@ contract KaskadStrategy is Initializable, ReentrancyGuard, AccessControl, IKaska
         KSKD kskd_,
         IPoolAddressesProvider provider_,
         address admin_,
-        uint256 epochStartTimestamp
-    ) EpochConfig(epochStartTimestamp) {
+        uint256 epochStartTimestamp,
+        uint256 epochDuration
+    ) EpochConfig(epochStartTimestamp, epochDuration) {
         if (
             address(basketToken_) == address(0) || address(kskd_) == address(0) || address(provider_) == address(0)
                 || admin_ == address(0)
@@ -410,18 +412,25 @@ contract KaskadStrategy is Initializable, ReentrancyGuard, AccessControl, IKaska
         _updateBorrowerState(state, debtBase, userLtv);
 
         // FIX Issue #37: Only reset cooldown if position changed significantly (>1%)
-        // Prevents dust AToken transfers from zeroing out TVL voting weight
-        // while preserving flash loan protection for large position changes
         bool significantChange =
             _isSignificantChange(oldCollateral, collateralBase) || _isSignificantChange(oldDebt, debtBase);
 
         if (significantChange) {
             state.lastSyncTimestamp = uint64(block.timestamp);
+            emit CooldownReset(account, uint64(block.timestamp));
+        } else {
+            // Calculate delta for logging
+            uint256 deltaBps = 0;
+            if (oldCollateral > 0) {
+                uint256 delta =
+                    collateralBase > oldCollateral ? collateralBase - oldCollateral : oldCollateral - collateralBase;
+                deltaBps = (delta * 10000) / oldCollateral;
+            }
+            emit CooldownSkipped(account, deltaBps);
         }
     }
 
-    /// @notice Check if a value changed by more than COOLDOWN_THRESHOLD_BPS (1%)
-    /// @dev FIX Issue #37: Used by _snapshotPositions to filter dust transfers
+    /// @notice FIX Issue #37: Check if a value changed by more than COOLDOWN_THRESHOLD_BPS (1%)
     /// @param oldVal Previous value
     /// @param newVal New value
     /// @return true if change is significant (strictly greater than threshold)
@@ -431,6 +440,7 @@ contract KaskadStrategy is Initializable, ReentrancyGuard, AccessControl, IKaska
         if (newVal == 0) return true; // full withdrawal = always significant
 
         uint256 delta = newVal > oldVal ? newVal - oldVal : oldVal - newVal;
+        // Strictly greater than threshold: delta/oldVal > 1%
         return (delta * 10000) / oldVal > COOLDOWN_THRESHOLD_BPS;
     }
 
@@ -507,6 +517,12 @@ contract KaskadStrategy is Initializable, ReentrancyGuard, AccessControl, IKaska
     /// @notice Refresh reserve list from Aave Pool (call after adding/removing reserves)
     function refreshReserves() external onlyRole(DEFAULT_ADMIN_ROLE) {
         _initReserves();
+    }
+
+    /// @notice Override reserve list manually (for excluding deprecated reserves that can't be dropped)
+    function setReserveList(address[] calldata reserves) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        reserveList = reserves;
+        emit ReservesRefreshed(reserves);
     }
 
     function _initReserves() internal {

@@ -32,7 +32,8 @@ contract KaskadActivityTrackerTwabTest is Test {
         startTs = block.timestamp;
         strategy = new TwabMockStrategy();
         rewards = new TwabMockRewards();
-        tracker = new KaskadActivityTracker(strategy, KaskadRewardsController(address(rewards)), startTs);
+        tracker =
+            new KaskadActivityTracker(strategy, KaskadRewardsController(address(rewards)), startTs, EPOCH_DURATION);
         rewardToken = new ERC20Mintable("R", "R", 18);
         asset = new TwabMockScaledToken();
 
@@ -428,6 +429,7 @@ contract TwabMockRewards {
     mapping(address => address) public rewardByAsset;
     mapping(address => uint8) public decByAsset;
     mapping(address => uint256) public indexByAsset;
+    uint256 internal immutable startTs = block.timestamp;
 
     function setAsset(address asset_, address reward, uint8 dec) external {
         rewardByAsset[asset_] = reward;
@@ -454,15 +456,7 @@ contract TwabMockRewards {
         return indexByAsset[asset_];
     }
 
-    function updateRewardIndexForTracker(
-        address asset_,
-        address,
-        uint256,
-        uint256 /* epochEndTimestamp */
-    )
-        external
-        returns (uint256)
-    {
+    function updateRewardIndexForTracker(address asset_, address, uint256, uint256) external returns (uint256) {
         indexByAsset[asset_] += 1e18;
         return indexByAsset[asset_];
     }
@@ -471,7 +465,8 @@ contract TwabMockRewards {
         data[user][asset_][reward].value += amount;
     }
 
-    function recordUndistributed(uint256 epoch, address reward, uint256 amount) external {
+    function recordUndistributed(address reward, uint256 amount) external {
+        uint256 epoch = (block.timestamp - startTs) / 30 days;
         undistributedPerEpoch[epoch][reward] += amount;
     }
 
@@ -481,10 +476,6 @@ contract TwabMockRewards {
 
     function undistributed(uint256 epoch, address reward) external view returns (uint256) {
         return undistributedPerEpoch[epoch][reward];
-    }
-
-    function getAssetsList() external pure returns (address[] memory) {
-        return new address[](0);
     }
 }
 

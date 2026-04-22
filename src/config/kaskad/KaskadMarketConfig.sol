@@ -105,6 +105,7 @@ contract KaskadMarketConfig is Environment {
             TokenConfig memory tokenConfig = getTokenConfig(symbol);
 
             if (tokenConfig.tokenAddress == address(0)) continue;
+            if (tokenConfig.priceFeed == address(0)) continue;
             if (pool.getReserveData(tokenConfig.tokenAddress).aTokenAddress != address(0)) {
                 continue;
             }
@@ -182,6 +183,7 @@ contract KaskadMarketConfig is Environment {
             TokenConfig memory tokenConfig = getTokenConfig(symbol);
 
             if (tokenConfig.tokenAddress == address(0)) continue;
+            if (tokenConfig.priceFeed == address(0)) continue;
 
             assets[validTokens] = tokenConfig.tokenAddress;
             sources[validTokens] = tokenConfig.priceFeed;

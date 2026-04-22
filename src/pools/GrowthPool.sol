@@ -4,7 +4,7 @@ pragma solidity ^0.8.24;
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
-import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {IRewardsDistributor} from "@aave-v3-origin/src/contracts/rewards/interfaces/IRewardsDistributor.sol";
 import {EpochConfig} from "../config/kaskad/EpochConfig.sol";
 import {IEmissionManager} from "../interfaces/IEmissionManager.sol";
 
@@ -34,15 +34,15 @@ interface ICommunityRoundVesting {
 /// - TVL Participants share → KaskadRewardsController (adds to epoch emissions)
 /// - Vested Holders share → CommunityRoundVesting (pro-rata to investors)
 /// - Split determined by Strategy.milestoneTvlVsVestedBps()
-contract GrowthPool is ReentrancyGuard, Ownable, EpochConfig {
+contract GrowthPool is ReentrancyGuard, EpochConfig {
     using SafeERC20 for IERC20;
 
     IERC20 public immutable kskd;
     ITVLProvider public immutable strategy;
     ITwapOracle public immutable twapOracle;
+    IEmissionManager public immutable emissionManager;
     address public immutable rewardsController;
     ICommunityRoundVesting public immutable communityVesting;
-    IEmissionManager public immutable emissionManager;
     uint256 public immutable totalBudget;
 
     uint256 public releasedTotal;
@@ -80,14 +80,11 @@ contract GrowthPool is ReentrancyGuard, Ownable, EpochConfig {
     error InvalidMilestoneLevel();
     error InsufficientBudget();
     error TwapNotReady();
-    error MonthlyReleasesNotComplete();
-    error NothingToRelease();
 
     // ============ Events ============
     event TGEReleased(uint256 amount, uint256 toTvl, uint256 toVested);
     event MonthlyReleased(uint256 indexed month, uint256 amount, uint256 toTvl, uint256 toVested);
     event MilestoneTriggered(uint8 indexed level, uint256 tvl, uint256 amount, uint256 toTvl, uint256 toVested);
-    event RemainderReleased(uint256 amount, uint256 toTvl, uint256 toVested);
 
     constructor(
         IERC20 kskd_,
@@ -95,14 +92,13 @@ contract GrowthPool is ReentrancyGuard, Ownable, EpochConfig {
         address activityTracker_,
         address rewardsController_,
         address communityVesting_,
-        address emissionManager_,
         uint256 totalBudget_,
         uint256 epochStartTimestamp,
-        address owner_
-    ) EpochConfig(epochStartTimestamp) Ownable(owner_) {
+        uint256 epochDuration
+    ) EpochConfig(epochStartTimestamp, epochDuration) {
         if (
             address(kskd_) == address(0) || strategy_ == address(0) || activityTracker_ == address(0)
-                || rewardsController_ == address(0) || communityVesting_ == address(0) || emissionManager_ == address(0)
+                || rewardsController_ == address(0) || communityVesting_ == address(0)
         ) {
             revert ZeroAddress();
         }
@@ -113,9 +109,9 @@ contract GrowthPool is ReentrancyGuard, Ownable, EpochConfig {
         kskd = kskd_;
         strategy = ITVLProvider(strategy_);
         twapOracle = ITwapOracle(activityTracker_);
+        emissionManager = IEmissionManager(IRewardsDistributor(rewardsController_).EMISSION_MANAGER());
         rewardsController = rewardsController_;
         communityVesting = ICommunityRoundVesting(communityVesting_);
-        emissionManager = IEmissionManager(emissionManager_);
         totalBudget = totalBudget_;
 
         // Approve for CommunityVesting transferFrom (milestone rewards)
@@ -188,24 +184,6 @@ contract GrowthPool is ReentrancyGuard, Ownable, EpochConfig {
         emit MilestoneTriggered(level, twapTVL, amount, toTvl, toVested);
     }
 
-    /// @notice Release remaining budget after all monthly releases are done
-    /// @dev Only callable by owner (teamMultisig). Prerequisite: all 17 monthly releases.
-    ///      FIX for Issue #22: prevents 10.9% of budget from being locked forever.
-    function releaseRemainder() external nonReentrant onlyOwner {
-        // Require all 17 monthly releases to be done
-        for (uint256 i = 0; i < MAX_MONTHLY_RELEASES; i++) {
-            if (!monthlyReleased[i]) revert MonthlyReleasesNotComplete();
-        }
-
-        uint256 remainder = totalBudget - releasedTotal;
-        if (remainder == 0) revert NothingToRelease();
-
-        releasedTotal = totalBudget;
-
-        (uint256 toTvl, uint256 toVested) = _distribute(remainder);
-        emit RemainderReleased(remainder, toTvl, toVested);
-    }
-
     // ============ Internal ============
 
     /// @notice Distribute amount between TVL participants and Vested holders
@@ -221,7 +199,6 @@ contract GrowthPool is ReentrancyGuard, Ownable, EpochConfig {
         // Send TVL share to RewardsController (adds to epoch emissions pool)
         if (toTvl > 0) {
             kskd.safeTransfer(rewardsController, toTvl);
-            // FIX Issue #23: Notify EmissionManager to update emissionPerSecond
             emissionManager.notifyGrowthPoolReward(toTvl);
         }
 

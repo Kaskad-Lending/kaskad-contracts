@@ -13,15 +13,15 @@ contract KaskadGovernorTest is Test, DecisionParams {
 
     function setUp() public {
         strategy = new MockStrategyGov();
-        governor = new KaskadGovernor(strategy, admin, block.timestamp);
+        governor = new KaskadGovernor(strategy, admin, block.timestamp, 30 days);
         strategy.setGovernor(address(governor));
     }
 
     function testConstructorZeroReverts() public {
         vm.expectRevert(KaskadGovernor.StrategyZeroAddress.selector);
-        new KaskadGovernor(MockStrategyGov(address(0)), admin, block.timestamp);
+        new KaskadGovernor(MockStrategyGov(address(0)), admin, block.timestamp, 30 days);
         vm.expectRevert(KaskadGovernor.AdminZeroAddress.selector);
-        new KaskadGovernor(strategy, address(0), block.timestamp);
+        new KaskadGovernor(strategy, address(0), block.timestamp, 30 days);
     }
 
     function testVoteAndFinalizeEpoch() public {
@@ -163,6 +163,8 @@ contract MockStrategyGov is IKaskadStrategy {
 }
 
 contract KaskadGovernorEpochHooksTest is Test, DecisionParams {
+    event EpochHookFailed(uint256 indexed epoch, address indexed hook);
+
     KaskadGovernor internal governor;
     MockStrategyGov internal strategy;
     MockEmissionManager internal emissionManager;
@@ -170,7 +172,7 @@ contract KaskadGovernorEpochHooksTest is Test, DecisionParams {
 
     function setUp() public {
         strategy = new MockStrategyGov();
-        governor = new KaskadGovernor(strategy, admin, block.timestamp);
+        governor = new KaskadGovernor(strategy, admin, block.timestamp, 30 days);
         strategy.setGovernor(address(governor));
         emissionManager = new MockEmissionManager();
     }
@@ -204,6 +206,24 @@ contract KaskadGovernorEpochHooksTest is Test, DecisionParams {
         // Verify hook was called
         assertEq(emissionManager.lastDistributedEpoch(), 0);
     }
+
+    function testFinalizeEpochDoesNotRevertWhenEmissionHookFails() public {
+        MockRevertingEmissionManager revertingEmissionManager = new MockRevertingEmissionManager();
+
+        governor.setEmissionManager(address(revertingEmissionManager));
+        strategy.setWeight(100);
+
+        vm.warp(block.timestamp + 31 days);
+        governor.vote(Decision.TVL_MIN_SUPPLY_USD, 100);
+        vm.warp(block.timestamp + 8 days);
+
+        vm.expectEmit(address(governor));
+        emit EpochHookFailed(0, address(revertingEmissionManager));
+        governor.finalizeEpoch(0);
+
+        assertTrue(governor.epochFinalized(0));
+        assertEq(governor.epochDecision(0, Decision.TVL_MIN_SUPPLY_USD), 100);
+    }
 }
 
 contract MockEmissionManager {
@@ -212,5 +232,11 @@ contract MockEmissionManager {
     function maybeDistributeEpoch(uint256 epoch) external returns (bool) {
         lastDistributedEpoch = epoch;
         return true;
+    }
+}
+
+contract MockRevertingEmissionManager {
+    function maybeDistributeEpoch(uint256) external pure returns (bool) {
+        revert("HOOK_REVERT");
     }
 }
