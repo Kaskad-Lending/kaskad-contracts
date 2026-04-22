@@ -5,40 +5,21 @@ import "forge-std/Test.sol";
 import {
     ConfiguratorInputTypes
 } from "@aave-v3-origin/src/contracts/protocol/libraries/types/ConfiguratorInputTypes.sol";
-import {
-    IAaveOracle
-} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
-import {
-    IPoolAddressesProvider
-} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
-import {
-    IPoolConfigurator
-} from "@aave-v3-origin/src/contracts/interfaces/IPoolConfigurator.sol";
+import {IAaveOracle} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
+import {IPoolAddressesProvider} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
+import {IPoolConfigurator} from "@aave-v3-origin/src/contracts/interfaces/IPoolConfigurator.sol";
 import {IPool} from "@aave-v3-origin/src/contracts/interfaces/IPool.sol";
 import {
     IDefaultInterestRateStrategyV2
 } from "@aave-v3-origin/src/contracts/interfaces/IDefaultInterestRateStrategyV2.sol";
-import {
-    DataTypes
-} from "@aave-v3-origin/src/contracts/protocol/libraries/types/DataTypes.sol";
-import {
-    MarketReport
-} from "@aave-v3-origin/src/deployments/interfaces/IMarketReportTypes.sol";
-import {
-    KaskadMarketConfig,
-    MarketInfra
-} from "../../src/config/kaskad/KaskadMarketConfig.sol";
+import {DataTypes} from "@aave-v3-origin/src/contracts/protocol/libraries/types/DataTypes.sol";
+import {MarketReport} from "@aave-v3-origin/src/deployments/interfaces/IMarketReportTypes.sol";
+import {KaskadMarketConfig, MarketInfra} from "../../src/config/kaskad/KaskadMarketConfig.sol";
 import {Environment} from "../../script/utils/Environment.sol";
-import {
-    DeployKaskadTokenomics
-} from "../../script/DeployKaskadTokenomics.s.sol";
+import {DeployKaskadTokenomics} from "../../script/DeployKaskadTokenomics.s.sol";
 import {DeployMockPriceOracle} from "../../script/DeployMockPriceOracle.s.sol";
-import {
-    KaskadMetadataReporter
-} from "../../script/utils/KaskadMetadataReporter.sol";
-import {
-    KaskadTokenomicsReporter
-} from "../../script/utils/KaskadTokenomicsReporter.sol";
+import {KaskadMetadataReporter} from "../../script/utils/KaskadMetadataReporter.sol";
+import {KaskadTokenomicsReporter} from "../../script/utils/KaskadTokenomicsReporter.sol";
 import {Aggregator} from "../../src/mocks/Aggregator.sol";
 import {MockPriceOracle} from "../../src/mocks/MockPriceOracle.sol";
 
@@ -51,49 +32,30 @@ contract MarketConfigHarness is KaskadMarketConfig {
         pool = IPool(p);
     }
 
-    function callInitializeReserves(
-        IPoolConfigurator configurator,
-        uint256 adminKey
-    ) external {
+    function callInitializeReserves(IPoolConfigurator configurator, uint256 adminKey) external {
         initializeReserves(configurator, adminKey);
     }
 
-    function callConfigureRiskParameters(
-        IPoolConfigurator configurator,
-        uint256 adminKey
-    ) external {
+    function callConfigureRiskParameters(IPoolConfigurator configurator, uint256 adminKey) external {
         configureRiskParameters(configurator, adminKey);
     }
 
-    function callSetPriceSources(
-        IAaveOracle oracle,
-        uint256 adminKey
-    ) external {
+    function callSetPriceSources(IAaveOracle oracle, uint256 adminKey) external {
         setPriceSources(oracle, adminKey);
     }
 
-    function callSetSupplyAndBorrowCaps(
-        IPoolConfigurator configurator,
-        uint256 adminKey
-    ) external {
+    function callSetSupplyAndBorrowCaps(IPoolConfigurator configurator, uint256 adminKey) external {
         setSupplyAndBorrowCaps(configurator, adminKey);
     }
 
-    function callConfigureAdditionalSettings(
-        IPoolConfigurator configurator,
-        uint256 adminKey
-    ) external {
+    function callConfigureAdditionalSettings(IPoolConfigurator configurator, uint256 adminKey) external {
         configureAdditionalSettings(configurator, adminKey);
     }
 
-    function simulateInitializeReserves(
-        IPoolConfigurator configurator
-    ) external {
+    function simulateInitializeReserves(IPoolConfigurator configurator) external {
         string[] memory symbols = getTokenSymbols();
-        ConfiguratorInputTypes.InitReserveInput[]
-            memory inputReserves = new ConfiguratorInputTypes.InitReserveInput[](
-                symbols.length
-            );
+        ConfiguratorInputTypes.InitReserveInput[] memory inputReserves =
+            new ConfiguratorInputTypes.InitReserveInput[](symbols.length);
 
         uint256 inputReservesLength;
 
@@ -102,58 +64,38 @@ contract MarketConfigHarness is KaskadMarketConfig {
             TokenConfig memory tokenConfig = getTokenConfig(symbol);
 
             if (tokenConfig.tokenAddress == address(0)) continue;
-            if (
-                pool.getReserveData(tokenConfig.tokenAddress).aTokenAddress !=
-                address(0)
-            ) {
+            if (pool.getReserveData(tokenConfig.tokenAddress).aTokenAddress != address(0)) {
                 continue;
             }
 
-            inputReserves[inputReservesLength] = ConfiguratorInputTypes
-                .InitReserveInput({
-                    aTokenImpl: marketInfra.aToken,
-                    variableDebtTokenImpl: marketInfra.vToken,
-                    useVirtualBalance: tokenConfig.useVirtualBalance,
-                    interestRateStrategyAddress: marketInfra
-                        .interestRateStrategy,
-                    underlyingAsset: tokenConfig.tokenAddress,
-                    treasury: marketInfra.treasury,
-                    incentivesController: marketInfra.rewardsControllerProxy,
-                    aTokenName: string.concat("Kaskad ", symbol),
-                    aTokenSymbol: string.concat("ka", symbol),
-                    variableDebtTokenName: string.concat(
-                        "Kaskad Variable Debt ",
-                        symbol
-                    ),
-                    variableDebtTokenSymbol: string.concat("v", symbol),
-                    params: bytes(""),
-                    interestRateData: abi.encode(
-                        IDefaultInterestRateStrategyV2.InterestRateData({
-                            optimalUsageRatio: uint16(
-                                tokenConfig.interestRateData.optimalUsageRatio
-                            ),
-                            baseVariableBorrowRate: uint32(
-                                tokenConfig
-                                    .interestRateData
-                                    .baseVariableBorrowRate
-                            ),
-                            variableRateSlope1: uint32(
-                                tokenConfig.interestRateData.variableRateSlope1
-                            ),
-                            variableRateSlope2: uint32(
-                                tokenConfig.interestRateData.variableRateSlope2
-                            )
-                        })
-                    )
-                });
+            inputReserves[inputReservesLength] = ConfiguratorInputTypes.InitReserveInput({
+                aTokenImpl: marketInfra.aToken,
+                variableDebtTokenImpl: marketInfra.vToken,
+                useVirtualBalance: tokenConfig.useVirtualBalance,
+                interestRateStrategyAddress: marketInfra.interestRateStrategy,
+                underlyingAsset: tokenConfig.tokenAddress,
+                treasury: marketInfra.treasury,
+                incentivesController: marketInfra.rewardsControllerProxy,
+                aTokenName: string.concat("Kaskad ", symbol),
+                aTokenSymbol: string.concat("ka", symbol),
+                variableDebtTokenName: string.concat("Kaskad Variable Debt ", symbol),
+                variableDebtTokenSymbol: string.concat("v", symbol),
+                params: bytes(""),
+                interestRateData: abi.encode(
+                    IDefaultInterestRateStrategyV2.InterestRateData({
+                        optimalUsageRatio: uint16(tokenConfig.interestRateData.optimalUsageRatio),
+                        baseVariableBorrowRate: uint32(tokenConfig.interestRateData.baseVariableBorrowRate),
+                        variableRateSlope1: uint32(tokenConfig.interestRateData.variableRateSlope1),
+                        variableRateSlope2: uint32(tokenConfig.interestRateData.variableRateSlope2)
+                    })
+                )
+            });
 
             inputReservesLength++;
         }
 
-        ConfiguratorInputTypes.InitReserveInput[]
-            memory finalInputReserves = new ConfiguratorInputTypes.InitReserveInput[](
-                inputReservesLength
-            );
+        ConfiguratorInputTypes.InitReserveInput[] memory finalInputReserves =
+            new ConfiguratorInputTypes.InitReserveInput[](inputReservesLength);
 
         for (uint256 i = 0; i < inputReservesLength; i++) {
             finalInputReserves[i] = inputReserves[i];
@@ -162,19 +104,14 @@ contract MarketConfigHarness is KaskadMarketConfig {
         configurator.initReserves(finalInputReserves);
     }
 
-    function simulateConfigureRiskParameters(
-        IPoolConfigurator configurator
-    ) external {
+    function simulateConfigureRiskParameters(IPoolConfigurator configurator) external {
         string[] memory symbols = getTokenSymbols();
         for (uint256 i = 0; i < symbols.length; i++) {
             string memory symbol = symbols[i];
             TokenConfig memory tokenConfig = getTokenConfig(symbol);
 
             if (tokenConfig.tokenAddress == address(0)) continue;
-            if (
-                pool.getReserveData(tokenConfig.tokenAddress).aTokenAddress ==
-                address(0)
-            ) {
+            if (pool.getReserveData(tokenConfig.tokenAddress).aTokenAddress == address(0)) {
                 continue;
             }
 
@@ -187,59 +124,37 @@ contract MarketConfigHarness is KaskadMarketConfig {
         }
     }
 
-    function simulateSetSupplyAndBorrowCaps(
-        IPoolConfigurator configurator
-    ) external {
+    function simulateSetSupplyAndBorrowCaps(IPoolConfigurator configurator) external {
         string[] memory symbols = getTokenSymbols();
         for (uint256 i = 0; i < symbols.length; i++) {
             string memory symbol = symbols[i];
             TokenConfig memory tokenConfig = getTokenConfig(symbol);
 
             if (tokenConfig.tokenAddress == address(0)) continue;
-            if (
-                pool.getReserveData(tokenConfig.tokenAddress).aTokenAddress ==
-                address(0)
-            ) {
+            if (pool.getReserveData(tokenConfig.tokenAddress).aTokenAddress == address(0)) {
                 continue;
             }
 
-            configurator.setSupplyCap(
-                tokenConfig.tokenAddress,
-                tokenConfig.caps.supplyCap
-            );
-            configurator.setBorrowCap(
-                tokenConfig.tokenAddress,
-                tokenConfig.caps.borrowCap
-            );
+            configurator.setSupplyCap(tokenConfig.tokenAddress, tokenConfig.caps.supplyCap);
+            configurator.setBorrowCap(tokenConfig.tokenAddress, tokenConfig.caps.borrowCap);
         }
     }
 
-    function simulateConfigureAdditionalSettings(
-        IPoolConfigurator configurator
-    ) external {
+    function simulateConfigureAdditionalSettings(IPoolConfigurator configurator) external {
         string[] memory symbols = getTokenSymbols();
         for (uint256 i = 0; i < symbols.length; i++) {
             string memory symbol = symbols[i];
             TokenConfig memory tokenConfig = getTokenConfig(symbol);
 
             if (tokenConfig.tokenAddress == address(0)) continue;
-            if (
-                pool.getReserveData(tokenConfig.tokenAddress).aTokenAddress ==
-                address(0)
-            ) {
+            if (pool.getReserveData(tokenConfig.tokenAddress).aTokenAddress == address(0)) {
                 continue;
             }
 
-            configurator.setReserveFactor(
-                tokenConfig.tokenAddress,
-                tokenConfig.reserveFactor
-            );
+            configurator.setReserveFactor(tokenConfig.tokenAddress, tokenConfig.reserveFactor);
 
             if (tokenConfig.borrowingEnabled) {
-                configurator.setReserveBorrowing(
-                    tokenConfig.tokenAddress,
-                    true
-                );
+                configurator.setReserveBorrowing(tokenConfig.tokenAddress, true);
             }
 
             configurator.setReserveActive(tokenConfig.tokenAddress, true);
@@ -256,9 +171,7 @@ contract DummyPool {
         reserves[asset] = data;
     }
 
-    function getReserveData(
-        address asset
-    ) external view returns (DataTypes.ReserveDataLegacy memory) {
+    function getReserveData(address asset) external view returns (DataTypes.ReserveDataLegacy memory) {
         return reserves[asset];
     }
 }
@@ -290,9 +203,7 @@ contract DummyConfigurator {
     CapCall[] public borrowCaps;
     ReserveSetting[] public reserveSettings;
 
-    function initReserves(
-        ConfiguratorInputTypes.InitReserveInput[] calldata input
-    ) external {
+    function initReserves(ConfiguratorInputTypes.InitReserveInput[] calldata input) external {
         delete lastInit;
         for (uint256 i = 0; i < input.length; i++) {
             lastInit.push(input[i]);
@@ -305,9 +216,7 @@ contract DummyConfigurator {
         uint256 liquidationThreshold,
         uint256 liquidationBonus
     ) external {
-        collateralCalls.push(
-            CollateralCall(asset, ltv, liquidationThreshold, liquidationBonus)
-        );
+        collateralCalls.push(CollateralCall(asset, ltv, liquidationThreshold, liquidationBonus));
     }
 
     function setSupplyCap(address asset, uint256 cap) external {
@@ -334,9 +243,7 @@ contract DummyConfigurator {
         return lastInit.length;
     }
 
-    function getLastInit(
-        uint256 index
-    ) external view returns (ConfiguratorInputTypes.InitReserveInput memory) {
+    function getLastInit(uint256 index) external view returns (ConfiguratorInputTypes.InitReserveInput memory) {
         return lastInit[index];
     }
 
@@ -344,9 +251,7 @@ contract DummyConfigurator {
         return collateralCalls.length;
     }
 
-    function collateralAt(
-        uint256 index
-    ) external view returns (CollateralCall memory) {
+    function collateralAt(uint256 index) external view returns (CollateralCall memory) {
         return collateralCalls[index];
     }
 
@@ -370,9 +275,7 @@ contract DummyConfigurator {
         return reserveSettings.length;
     }
 
-    function reserveSettingAt(
-        uint256 index
-    ) external view returns (ReserveSetting memory) {
+    function reserveSettingAt(uint256 index) external view returns (ReserveSetting memory) {
         return reserveSettings[index];
     }
 }
@@ -381,27 +284,18 @@ contract DummyOracle is IAaveOracle {
     address[] public lastAssets;
     address[] public lastSources;
 
-    function ADDRESSES_PROVIDER()
-        external
-        pure
-        returns (IPoolAddressesProvider)
-    {
+    function ADDRESSES_PROVIDER() external pure returns (IPoolAddressesProvider) {
         return IPoolAddressesProvider(address(0));
     }
 
-    function setAssetSources(
-        address[] calldata assets,
-        address[] calldata sources
-    ) external {
+    function setAssetSources(address[] calldata assets, address[] calldata sources) external {
         lastAssets = assets;
         lastSources = sources;
     }
 
     function setFallbackOracle(address) external {}
 
-    function getAssetsPrices(
-        address[] calldata assets
-    ) external pure returns (uint256[] memory) {
+    function getAssetsPrices(address[] calldata assets) external pure returns (uint256[] memory) {
         uint256[] memory prices = new uint256[](assets.length);
         return prices;
     }
@@ -471,9 +365,7 @@ contract DummyAddressesProvider {
 }
 
 contract DummyDataProvider {
-    function getReserveTokensAddresses(
-        address
-    ) external pure returns (address, address, address) {
+    function getReserveTokensAddresses(address) external pure returns (address, address, address) {
         return (address(0), address(0), address(0));
     }
 }
@@ -483,13 +375,7 @@ contract DummyStrategyPool {
         return new address[](0);
     }
 
-    function getUserAccountData(
-        address
-    )
-        external
-        pure
-        returns (uint256, uint256, uint256, uint256, uint256, uint256)
-    {
+    function getUserAccountData(address) external pure returns (uint256, uint256, uint256, uint256, uint256, uint256) {
         return (0, 0, 0, 0, 0, 0);
     }
 }
@@ -524,18 +410,9 @@ contract CoverageExtTest is Test {
     function testEnvironmentLoadAndGetters() public {
         string[] memory symbols = config.getTokenSymbols();
         assertEq(symbols.length, 2);
-        assertEq(
-            config.getBaseTokenAddress(),
-            0x0000000000000000000000000000000000000001
-        );
-        assertEq(
-            config.getReferenceCurrencyAddress(),
-            0x0000000000000000000000000000000000000002
-        );
-        assertEq(
-            config.getPriceOracle(),
-            0x0000000000000000000000000000000000000010
-        );
+        assertEq(config.getBaseTokenAddress(), 0x0000000000000000000000000000000000000001);
+        assertEq(config.getReferenceCurrencyAddress(), 0x0000000000000000000000000000000000000002);
+        assertEq(config.getPriceOracle(), 0x0000000000000000000000000000000000000010);
         Environment.TokenConfig memory token = config.getTokenConfig("AAA");
         assertEq(token.caps.supplyCap, 2);
         assertEq(token.riskParams.ltv, 8);
@@ -588,16 +465,10 @@ contract CoverageExtTest is Test {
         m.interestRateStrategy = address(14);
         m.rewardsControllerProxy = address(15);
         config.setMarketInfraStruct(m);
-        config.simulateInitializeReserves(
-            IPoolConfigurator(address(configurator))
-        );
+        config.simulateInitializeReserves(IPoolConfigurator(address(configurator)));
         assertEq(configurator.lastInitLength(), 1);
-        ConfiguratorInputTypes.InitReserveInput memory input = configurator
-            .getLastInit(0);
-        assertEq(
-            input.underlyingAsset,
-            0x0000000000000000000000000000000000000002
-        );
+        ConfiguratorInputTypes.InitReserveInput memory input = configurator.getLastInit(0);
+        assertEq(input.underlyingAsset, 0x0000000000000000000000000000000000000002);
         assertEq(input.aTokenImpl, address(11));
         assertEq(input.variableDebtTokenImpl, address(12));
         assertEq(input.treasury, address(13));
@@ -608,12 +479,9 @@ contract CoverageExtTest is Test {
         pool.setReserve(0x0000000000000000000000000000000000000001, address(1));
         pool.setReserve(0x0000000000000000000000000000000000000002, address(0));
         config.setPoolAddress(address(pool));
-        config.simulateConfigureRiskParameters(
-            IPoolConfigurator(address(configurator))
-        );
+        config.simulateConfigureRiskParameters(IPoolConfigurator(address(configurator)));
         assertEq(configurator.collateralLength(), 1);
-        DummyConfigurator.CollateralCall memory call0 = configurator
-            .collateralAt(0);
+        DummyConfigurator.CollateralCall memory call0 = configurator.collateralAt(0);
         assertEq(call0.asset, 0x0000000000000000000000000000000000000001);
         assertEq(call0.ltv, 8);
         assertEq(call0.liquidationThreshold, 7);
@@ -624,17 +492,11 @@ contract CoverageExtTest is Test {
         pool.setReserve(0x0000000000000000000000000000000000000001, address(1));
         pool.setReserve(0x0000000000000000000000000000000000000002, address(0));
         config.setPoolAddress(address(pool));
-        config.simulateSetSupplyAndBorrowCaps(
-            IPoolConfigurator(address(configurator))
-        );
+        config.simulateSetSupplyAndBorrowCaps(IPoolConfigurator(address(configurator)));
         assertEq(configurator.supplyCapsLength(), 1);
         assertEq(configurator.borrowCapsLength(), 1);
-        DummyConfigurator.CapCall memory supplyCall = configurator.supplyCapAt(
-            0
-        );
-        DummyConfigurator.CapCall memory borrowCall = configurator.borrowCapAt(
-            0
-        );
+        DummyConfigurator.CapCall memory supplyCall = configurator.supplyCapAt(0);
+        DummyConfigurator.CapCall memory borrowCall = configurator.borrowCapAt(0);
         assertEq(supplyCall.asset, 0x0000000000000000000000000000000000000001);
         assertEq(supplyCall.value, 2);
         assertEq(borrowCall.value, 1);
@@ -644,16 +506,11 @@ contract CoverageExtTest is Test {
         pool.setReserve(0x0000000000000000000000000000000000000001, address(1));
         pool.setReserve(0x0000000000000000000000000000000000000002, address(0));
         config.setPoolAddress(address(pool));
-        config.simulateConfigureAdditionalSettings(
-            IPoolConfigurator(address(configurator))
-        );
+        config.simulateConfigureAdditionalSettings(IPoolConfigurator(address(configurator)));
         assertEq(configurator.reserveSettingsLength(), 3);
-        DummyConfigurator.ReserveSetting memory factor = configurator
-            .reserveSettingAt(0);
-        DummyConfigurator.ReserveSetting memory borrowing = configurator
-            .reserveSettingAt(1);
-        DummyConfigurator.ReserveSetting memory active = configurator
-            .reserveSettingAt(2);
+        DummyConfigurator.ReserveSetting memory factor = configurator.reserveSettingAt(0);
+        DummyConfigurator.ReserveSetting memory borrowing = configurator.reserveSettingAt(1);
+        DummyConfigurator.ReserveSetting memory active = configurator.reserveSettingAt(2);
         assertEq(factor.asset, 0x0000000000000000000000000000000000000001);
         assertEq(factor.factor, 5);
         assertEq(borrowing.borrowing, true);
@@ -665,10 +522,7 @@ contract CoverageExtTest is Test {
         assertEq(oracle.assetsLength(), 2);
         assertEq(oracle.sourcesLength(), 2);
         assertEq(oracle.assetAt(0), 0x0000000000000000000000000000000000000001);
-        assertEq(
-            oracle.sourceAt(0),
-            0x0000000000000000000000000000000000000003
-        );
+        assertEq(oracle.sourceAt(0), 0x0000000000000000000000000000000000000003);
     }
 
     function testInitializeReservesWithBroadcast() public {
@@ -682,30 +536,21 @@ contract CoverageExtTest is Test {
         m.interestRateStrategy = address(14);
         m.rewardsControllerProxy = address(15);
         config.setMarketInfraStruct(m);
-        config.callInitializeReserves(
-            IPoolConfigurator(address(configurator)),
-            1
-        );
+        config.callInitializeReserves(IPoolConfigurator(address(configurator)), 1);
         assertEq(configurator.lastInitLength(), 1);
     }
 
     function testConfigureRiskParametersWithBroadcast() public {
         pool.setReserve(0x0000000000000000000000000000000000000001, address(1));
         config.setPoolAddress(address(pool));
-        config.callConfigureRiskParameters(
-            IPoolConfigurator(address(configurator)),
-            2
-        );
+        config.callConfigureRiskParameters(IPoolConfigurator(address(configurator)), 2);
         assertEq(configurator.collateralLength(), 1);
     }
 
     function testSetSupplyAndBorrowCapsWithBroadcast() public {
         pool.setReserve(0x0000000000000000000000000000000000000001, address(1));
         config.setPoolAddress(address(pool));
-        config.callSetSupplyAndBorrowCaps(
-            IPoolConfigurator(address(configurator)),
-            3
-        );
+        config.callSetSupplyAndBorrowCaps(IPoolConfigurator(address(configurator)), 3);
         assertEq(configurator.supplyCapsLength(), 1);
         assertEq(configurator.borrowCapsLength(), 1);
     }
@@ -713,10 +558,7 @@ contract CoverageExtTest is Test {
     function testConfigureAdditionalSettingsWithBroadcast() public {
         pool.setReserve(0x0000000000000000000000000000000000000001, address(1));
         config.setPoolAddress(address(pool));
-        config.callConfigureAdditionalSettings(
-            IPoolConfigurator(address(configurator)),
-            4
-        );
+        config.callConfigureAdditionalSettings(IPoolConfigurator(address(configurator)), 4);
         assertEq(configurator.reserveSettingsLength(), 3);
     }
 }
@@ -730,11 +572,7 @@ contract DeployTokenomicsTest is Test {
     function setUp() public {
         oracle = new DummyOracle();
         strategyPool = new DummyStrategyPool();
-        provider = new DummyAddressesProvider(
-            address(oracle),
-            address(new DummyDataProvider()),
-            address(strategyPool)
-        );
+        provider = new DummyAddressesProvider(address(oracle), address(new DummyDataProvider()), address(strategyPool));
         vm.setEnv("DEPLOYER_KEY", "1");
 
         // Create mock JSON report for DeployKaskadTokenomics
@@ -754,16 +592,8 @@ contract DeployTokenomicsTest is Test {
         script = new DeployKaskadTokenomics();
         DeployKaskadTokenomics.Contracts memory c = script.run();
         assertEq(address(c.strategy.governor()), address(c.governor));
-        assertEq(
-            address(c.rewardsController.activityTracker()),
-            address(c.activityTracker)
-        );
-        assertTrue(
-            c.communityVesting.hasRole(
-                c.communityVesting.GROWTH_POOL_ROLE(),
-                address(c.growthPool)
-            )
-        );
+        assertEq(address(c.rewardsController.activityTracker()), address(c.activityTracker));
+        assertTrue(c.communityVesting.hasRole(c.communityVesting.GROWTH_POOL_ROLE(), address(c.growthPool)));
     }
 }
 
@@ -783,13 +613,8 @@ contract MockPriceOracleTest is Test {
 contract AggregatorTest is Test {
     function testAggregatorRoundData() public {
         Aggregator agg = new Aggregator(50);
-        (
-            uint80 roundId,
-            int256 answer,
-            uint256 startedAt,
-            uint256 updatedAt,
-            uint80 answeredInRound
-        ) = agg.latestRoundData();
+        (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound) =
+            agg.latestRoundData();
         assertEq(answer, 50);
         assertEq(roundId, uint80(block.number));
         assertEq(answeredInRound, roundId);
@@ -832,9 +657,7 @@ contract MetadataReporterTest is Test {
         report.defaultInterestRateStrategy = makeAddr("irs");
         report.priceOracleSentinel = makeAddr("sentinel");
         report.configEngine = makeAddr("configEngine");
-        report.staticATokenFactoryImplementation = makeAddr(
-            "staticFactoryImpl"
-        );
+        report.staticATokenFactoryImplementation = makeAddr("staticFactoryImpl");
         report.staticATokenFactoryProxy = makeAddr("staticFactoryProxy");
         report.staticATokenImplementation = makeAddr("staticATokenImpl");
         report.transparentProxyFactory = makeAddr("proxyFactory");

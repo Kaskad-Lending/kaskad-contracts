@@ -21,13 +21,7 @@ contract BasketRevenueSplitterTest is BaseTest {
         toks[0] = address(token18);
         basket = new Basket4626("Basket", "BASK", toks, oracle, address(this));
         wkas = new WIKAS();
-        splitter = new BasketRevenueSplitter(
-            address(basket),
-            recipientB,
-            3000,
-            receiver,
-            address(wkas)
-        );
+        splitter = new BasketRevenueSplitter(address(basket), recipientB, 3000, receiver, address(wkas));
         oracle.setAssetPrice(address(token18), 1e8);
         token18.mint(address(splitter), 100 ether);
     }

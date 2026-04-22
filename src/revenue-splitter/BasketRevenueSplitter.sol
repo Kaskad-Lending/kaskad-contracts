@@ -28,10 +28,7 @@ contract BasketRevenueSplitter is ReentrancyGuard {
         address receiver,
         address weth_
     ) {
-        if (
-            splitPercentageRecipientA == 0 ||
-            splitPercentageRecipientA >= PercentageMath.PERCENTAGE_FACTOR
-        ) {
+        if (splitPercentageRecipientA == 0 || splitPercentageRecipientA >= PercentageMath.PERCENTAGE_FACTOR) {
             revert InvalidPercentSplit();
         }
         BASKET = Basket4626(basket_);
@@ -90,10 +87,7 @@ contract BasketRevenueSplitter is ReentrancyGuard {
                 depositTokens[idx] = tokenAddress;
                 depositAmounts[idx] = amount_A;
                 idx++;
-                IERC20(tokenAddress).safeIncreaseAllowance(
-                    address(BASKET),
-                    amount_A
-                );
+                IERC20(tokenAddress).safeIncreaseAllowance(address(BASKET), amount_A);
             }
             if (amount_B > 0) {
                 IERC20(tokenAddress).safeTransfer(RECIPIENT_B, amount_B);

@@ -53,8 +53,7 @@ contract KaskadGovernorTest is Test, DecisionParams {
 
     function testDecisionParamsFromConstructor() public view {
         // Bounds are immutable from constructor
-        KaskadGovernor.GovernorDecisionParams memory p = governor
-            .decisionParams(Decision.TVL_MIN_SUPPLY_USD);
+        KaskadGovernor.GovernorDecisionParams memory p = governor.decisionParams(Decision.TVL_MIN_SUPPLY_USD);
         assertEq(p.minBps, 85); // TVL_MIN_SUPPLY_USD_MIN
         assertEq(p.maxBps, 115); // TVL_MIN_SUPPLY_USD_MAX
     }
@@ -107,9 +106,7 @@ contract MockStrategyGov is IKaskadStrategy {
         return true;
     }
 
-    function userEpochState(
-        address
-    )
+    function userEpochState(address)
         external
         pure
         override

@@ -4,9 +4,9 @@ pragma solidity ^0.8.24;
 interface IKaskadActivityTracker {
     /// @notice User rewards tracking state
     struct UserRewards {
-        uint64 lastClaimedEpoch;  // Last closed/claimed epoch
-        uint128 userIndex;         // User's index at last claim
-        bool initialized;          // Whether user has been initialized for this asset/reward
+        uint64 lastClaimedEpoch; // Last closed/claimed epoch
+        uint128 userIndex; // User's index at last claim
+        bool initialized; // Whether user has been initialized for this asset/reward
     }
 
     event EpochClosed(
@@ -18,19 +18,9 @@ interface IKaskadActivityTracker {
         bool eligible
     );
 
-    event EpochIndexSnapshot(
-        address indexed asset,
-        address indexed reward,
-        uint256 indexed epochId,
-        uint256 index
-    );
+    event EpochIndexSnapshot(address indexed asset, address indexed reward, uint256 indexed epochId, uint256 index);
 
-    event EligibilityFinalized(
-        address indexed user,
-        address indexed asset,
-        uint64 eligibleSince,
-        bool isSupplier
-    );
+    event EligibilityFinalized(address indexed user, address indexed asset, uint64 eligibleSince, bool isSupplier);
 
     error ZeroAddress();
 

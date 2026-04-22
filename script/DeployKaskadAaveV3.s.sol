@@ -14,9 +14,7 @@ contract DeployKaskadAaveV3 is DeployMarketBatch, KaskadMarketInput {
         DeployMarketBatch.run();
     }
 
-    function _getMarketInput(
-        address deployer
-    )
+    function _getMarketInput(address deployer)
         internal
         override(MarketInput, KaskadMarketInput)
         returns (

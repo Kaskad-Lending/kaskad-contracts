@@ -58,10 +58,7 @@ contract Basket4626 is ERC20, ReentrancyGuard, Pausable, AccessControl, Errors {
         }
     }
 
-    function allowToken(
-        address t,
-        bool allowed
-    ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+    function allowToken(address t, bool allowed) external onlyRole(DEFAULT_ADMIN_ROLE) {
         if (decimals[t] == 0) {
             decimals[t] = ERC20(t).decimals();
         }
@@ -119,10 +116,11 @@ contract Basket4626 is ERC20, ReentrancyGuard, Pausable, AccessControl, Errors {
         return (shares * ta) / ts;
     }
 
-    function previewDepositBasket(
-        address[] calldata tkns,
-        uint256[] calldata amts
-    ) public view returns (uint256 shares, uint256 assets) {
+    function previewDepositBasket(address[] calldata tkns, uint256[] calldata amts)
+        public
+        view
+        returns (uint256 shares, uint256 assets)
+    {
         if (tkns.length != amts.length) revert LengthMismatch();
         uint256 n = tkns.length;
 
@@ -137,20 +135,20 @@ contract Basket4626 is ERC20, ReentrancyGuard, Pausable, AccessControl, Errors {
         shares = convertToShares(assets);
     }
 
-    function depositBasket(
-        address[] calldata tkns,
-        uint256[] calldata amts,
-        address receiver
-    ) external nonReentrant whenNotPaused returns (uint256 shares) {
-        (uint256 s, , ) = _depositBasket(tkns, amts, receiver);
+    function depositBasket(address[] calldata tkns, uint256[] calldata amts, address receiver)
+        external
+        nonReentrant
+        whenNotPaused
+        returns (uint256 shares)
+    {
+        (uint256 s,,) = _depositBasket(tkns, amts, receiver);
         return s;
     }
 
-    function _depositBasket(
-        address[] calldata tkns,
-        uint256[] calldata amts,
-        address receiver
-    ) internal returns (uint256 shares, uint256 assets, uint256 n) {
+    function _depositBasket(address[] calldata tkns, uint256[] calldata amts, address receiver)
+        internal
+        returns (uint256 shares, uint256 assets, uint256 n)
+    {
         if (tkns.length != amts.length) revert LengthMismatch();
         n = tkns.length;
         if (n == 0) revert LengthMismatch();
@@ -187,10 +185,7 @@ contract Basket4626 is ERC20, ReentrancyGuard, Pausable, AccessControl, Errors {
         _mint(receiver, shares);
     }
 
-    function redeemProRata(
-        uint256 shares,
-        address receiver
-    )
+    function redeemProRata(uint256 shares, address receiver)
         external
         nonReentrant
         whenNotPaused

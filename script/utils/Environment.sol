@@ -60,13 +60,10 @@ contract Environment is Script {
         string memory configJson = vm.readFile(configPath);
 
         env.baseTokenAggregator = configJson.readString(".baseTokenAggregator");
-        env.referenceCurrencyAggregator = configJson.readString(
-            ".referenceCurrencyAggregator"
-        );
+        env.referenceCurrencyAggregator = configJson.readString(".referenceCurrencyAggregator");
 
         string memory priceOracleStr = configJson.readString(".priceOracle");
-        env.priceOracle = keccak256(bytes(priceOracleStr)) ==
-            keccak256(bytes("0x"))
+        env.priceOracle = keccak256(bytes(priceOracleStr)) == keccak256(bytes("0x"))
             ? address(0)
             : configJson.readAddress(".priceOracle");
 
@@ -78,93 +75,45 @@ contract Environment is Script {
             string memory tokenPath = string.concat(".tokens.", symbol);
 
             TokenConfig memory tokenConfig;
-            tokenConfig.id = configJson.readString(
-                string.concat(tokenPath, ".id")
-            );
-            string memory addressStr = configJson.readString(
-                string.concat(tokenPath, ".address")
-            );
-            tokenConfig.tokenAddress = keccak256(bytes(addressStr)) ==
-                keccak256(bytes("0x"))
+            tokenConfig.id = configJson.readString(string.concat(tokenPath, ".id"));
+            string memory addressStr = configJson.readString(string.concat(tokenPath, ".address"));
+            tokenConfig.tokenAddress = keccak256(bytes(addressStr)) == keccak256(bytes("0x"))
                 ? address(0)
                 : configJson.readAddress(string.concat(tokenPath, ".address"));
 
-            string memory priceFeedStr = configJson.readString(
-                string.concat(tokenPath, ".priceFeed")
-            );
-            tokenConfig.priceFeed = keccak256(bytes(priceFeedStr)) ==
-                keccak256(bytes("0x"))
+            string memory priceFeedStr = configJson.readString(string.concat(tokenPath, ".priceFeed"));
+            tokenConfig.priceFeed = keccak256(bytes(priceFeedStr)) == keccak256(bytes("0x"))
                 ? address(0)
-                : configJson.readAddress(
-                    string.concat(tokenPath, ".priceFeed")
-                );
+                : configJson.readAddress(string.concat(tokenPath, ".priceFeed"));
 
-            tokenConfig.riskParams.ltv = configJson.readUint(
-                string.concat(tokenPath, ".riskParams.ltv")
-            );
-            tokenConfig.riskParams.liquidationThreshold = configJson.readUint(
-                string.concat(tokenPath, ".riskParams.liquidationThreshold")
-            );
-            tokenConfig.riskParams.liquidationBonus = configJson.readUint(
-                string.concat(tokenPath, ".riskParams.liquidationBonus")
-            );
+            tokenConfig.riskParams.ltv = configJson.readUint(string.concat(tokenPath, ".riskParams.ltv"));
+            tokenConfig.riskParams.liquidationThreshold =
+                configJson.readUint(string.concat(tokenPath, ".riskParams.liquidationThreshold"));
+            tokenConfig.riskParams.liquidationBonus =
+                configJson.readUint(string.concat(tokenPath, ".riskParams.liquidationBonus"));
 
-            tokenConfig.caps.supplyCap = configJson.readUint(
-                string.concat(tokenPath, ".caps.supplyCap")
-            );
-            tokenConfig.caps.borrowCap = configJson.readUint(
-                string.concat(tokenPath, ".caps.borrowCap")
-            );
+            tokenConfig.caps.supplyCap = configJson.readUint(string.concat(tokenPath, ".caps.supplyCap"));
+            tokenConfig.caps.borrowCap = configJson.readUint(string.concat(tokenPath, ".caps.borrowCap"));
 
-            tokenConfig.decimals = uint8(
-                configJson.readUint(string.concat(tokenPath, ".decimals"))
-            );
-            tokenConfig.reserveFactor = configJson.readUint(
-                string.concat(tokenPath, ".reserveFactor")
-            );
-            tokenConfig.borrowingEnabled = configJson.readBool(
-                string.concat(tokenPath, ".borrowingEnabled")
-            );
-            tokenConfig.useVirtualBalance = configJson.readBool(
-                string.concat(tokenPath, ".useVirtualBalance")
-            );
+            tokenConfig.decimals = uint8(configJson.readUint(string.concat(tokenPath, ".decimals")));
+            tokenConfig.reserveFactor = configJson.readUint(string.concat(tokenPath, ".reserveFactor"));
+            tokenConfig.borrowingEnabled = configJson.readBool(string.concat(tokenPath, ".borrowingEnabled"));
+            tokenConfig.useVirtualBalance = configJson.readBool(string.concat(tokenPath, ".useVirtualBalance"));
 
-            tokenConfig.interestRateData.optimalUsageRatio = configJson
-                .readUint(
-                    string.concat(
-                        tokenPath,
-                        ".interestRateData.optimalUsageRatio"
-                    )
-                );
-            tokenConfig.interestRateData.baseVariableBorrowRate = configJson
-                .readUint(
-                    string.concat(
-                        tokenPath,
-                        ".interestRateData.baseVariableBorrowRate"
-                    )
-                );
-            tokenConfig.interestRateData.variableRateSlope1 = configJson
-                .readUint(
-                    string.concat(
-                        tokenPath,
-                        ".interestRateData.variableRateSlope1"
-                    )
-                );
-            tokenConfig.interestRateData.variableRateSlope2 = configJson
-                .readUint(
-                    string.concat(
-                        tokenPath,
-                        ".interestRateData.variableRateSlope2"
-                    )
-                );
+            tokenConfig.interestRateData.optimalUsageRatio =
+                configJson.readUint(string.concat(tokenPath, ".interestRateData.optimalUsageRatio"));
+            tokenConfig.interestRateData.baseVariableBorrowRate =
+                configJson.readUint(string.concat(tokenPath, ".interestRateData.baseVariableBorrowRate"));
+            tokenConfig.interestRateData.variableRateSlope1 =
+                configJson.readUint(string.concat(tokenPath, ".interestRateData.variableRateSlope1"));
+            tokenConfig.interestRateData.variableRateSlope2 =
+                configJson.readUint(string.concat(tokenPath, ".interestRateData.variableRateSlope2"));
 
             env.tokens[symbol] = tokenConfig;
         }
     }
 
-    function getTokenConfig(
-        string memory symbol
-    ) public view returns (TokenConfig memory) {
+    function getTokenConfig(string memory symbol) public view returns (TokenConfig memory) {
         return env.tokens[symbol];
     }
 
@@ -189,14 +138,8 @@ contract Environment is Script {
         _updateConfig();
     }
 
-    function setTokens(
-        string[] memory symbols,
-        address[] memory tokenAddresses
-    ) public {
-        require(
-            symbols.length == tokenAddresses.length,
-            "Arrays length mismatch"
-        );
+    function setTokens(string[] memory symbols, address[] memory tokenAddresses) public {
+        require(symbols.length == tokenAddresses.length, "Arrays length mismatch");
 
         for (uint256 i = 0; i < symbols.length; i++) {
             env.tokens[symbols[i]].tokenAddress = tokenAddresses[i];
@@ -205,10 +148,7 @@ contract Environment is Script {
         _updateConfig();
     }
 
-    function setPriceFeeds(
-        string[] memory symbols,
-        address[] memory priceFeeds
-    ) public {
+    function setPriceFeeds(string[] memory symbols, address[] memory priceFeeds) public {
         require(symbols.length == priceFeeds.length, "Arrays length mismatch");
 
         for (uint256 i = 0; i < symbols.length; i++) {
@@ -221,16 +161,8 @@ contract Environment is Script {
     function _updateConfig() private {
         string memory json;
 
-        json = vm.serializeString(
-            "root",
-            "baseTokenAggregator",
-            env.baseTokenAggregator
-        );
-        json = vm.serializeString(
-            "root",
-            "referenceCurrencyAggregator",
-            env.referenceCurrencyAggregator
-        );
+        json = vm.serializeString("root", "baseTokenAggregator", env.baseTokenAggregator);
+        json = vm.serializeString("root", "referenceCurrencyAggregator", env.referenceCurrencyAggregator);
         json = vm.serializeAddress("root", "priceOracle", env.priceOracle);
 
         string memory tokensJson;
@@ -239,95 +171,40 @@ contract Environment is Script {
             TokenConfig memory tokenConfig = env.tokens[symbol];
 
             string memory riskJson;
-            riskJson = vm.serializeUint(
-                "riskParams",
-                "ltv",
-                tokenConfig.riskParams.ltv
-            );
-            riskJson = vm.serializeUint(
-                "riskParams",
-                "liquidationThreshold",
-                tokenConfig.riskParams.liquidationThreshold
-            );
-            riskJson = vm.serializeUint(
-                "riskParams",
-                "liquidationBonus",
-                tokenConfig.riskParams.liquidationBonus
-            );
+            riskJson = vm.serializeUint("riskParams", "ltv", tokenConfig.riskParams.ltv);
+            riskJson =
+                vm.serializeUint("riskParams", "liquidationThreshold", tokenConfig.riskParams.liquidationThreshold);
+            riskJson = vm.serializeUint("riskParams", "liquidationBonus", tokenConfig.riskParams.liquidationBonus);
 
             string memory capsJson;
-            capsJson = vm.serializeUint(
-                "caps",
-                "supplyCap",
-                tokenConfig.caps.supplyCap
-            );
-            capsJson = vm.serializeUint(
-                "caps",
-                "borrowCap",
-                tokenConfig.caps.borrowCap
-            );
+            capsJson = vm.serializeUint("caps", "supplyCap", tokenConfig.caps.supplyCap);
+            capsJson = vm.serializeUint("caps", "borrowCap", tokenConfig.caps.borrowCap);
 
             string memory rateJson;
             rateJson = vm.serializeUint(
-                "interestRateData",
-                "optimalUsageRatio",
-                tokenConfig.interestRateData.optimalUsageRatio
+                "interestRateData", "optimalUsageRatio", tokenConfig.interestRateData.optimalUsageRatio
             );
             rateJson = vm.serializeUint(
-                "interestRateData",
-                "baseVariableBorrowRate",
-                tokenConfig.interestRateData.baseVariableBorrowRate
+                "interestRateData", "baseVariableBorrowRate", tokenConfig.interestRateData.baseVariableBorrowRate
             );
             rateJson = vm.serializeUint(
-                "interestRateData",
-                "variableRateSlope1",
-                tokenConfig.interestRateData.variableRateSlope1
+                "interestRateData", "variableRateSlope1", tokenConfig.interestRateData.variableRateSlope1
             );
             rateJson = vm.serializeUint(
-                "interestRateData",
-                "variableRateSlope2",
-                tokenConfig.interestRateData.variableRateSlope2
+                "interestRateData", "variableRateSlope2", tokenConfig.interestRateData.variableRateSlope2
             );
 
             string memory tokenJson;
             tokenJson = vm.serializeString(symbol, "id", tokenConfig.id);
-            tokenJson = vm.serializeAddress(
-                symbol,
-                "address",
-                tokenConfig.tokenAddress
-            );
-            tokenJson = vm.serializeAddress(
-                symbol,
-                "priceFeed",
-                tokenConfig.priceFeed
-            );
+            tokenJson = vm.serializeAddress(symbol, "address", tokenConfig.tokenAddress);
+            tokenJson = vm.serializeAddress(symbol, "priceFeed", tokenConfig.priceFeed);
             tokenJson = vm.serializeString(symbol, "riskParams", riskJson);
             tokenJson = vm.serializeString(symbol, "caps", capsJson);
-            tokenJson = vm.serializeUint(
-                symbol,
-                "decimals",
-                tokenConfig.decimals
-            );
-            tokenJson = vm.serializeUint(
-                symbol,
-                "reserveFactor",
-                tokenConfig.reserveFactor
-            );
-            tokenJson = vm.serializeBool(
-                symbol,
-                "borrowingEnabled",
-                tokenConfig.borrowingEnabled
-            );
-            tokenJson = vm.serializeBool(
-                symbol,
-                "useVirtualBalance",
-                tokenConfig.useVirtualBalance
-            );
-            tokenJson = vm.serializeString(
-                symbol,
-                "interestRateData",
-                rateJson
-            );
+            tokenJson = vm.serializeUint(symbol, "decimals", tokenConfig.decimals);
+            tokenJson = vm.serializeUint(symbol, "reserveFactor", tokenConfig.reserveFactor);
+            tokenJson = vm.serializeBool(symbol, "borrowingEnabled", tokenConfig.borrowingEnabled);
+            tokenJson = vm.serializeBool(symbol, "useVirtualBalance", tokenConfig.useVirtualBalance);
+            tokenJson = vm.serializeString(symbol, "interestRateData", rateJson);
 
             tokensJson = vm.serializeString("tokens", symbol, tokenJson);
         }

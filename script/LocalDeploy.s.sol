@@ -4,30 +4,14 @@ pragma solidity ^0.8.24;
 import {Script, console} from "forge-std/Script.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IPool} from "@aave-v3-origin/src/contracts/interfaces/IPool.sol";
-import {
-    IAaveOracle
-} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
-import {
-    IPoolAddressesProvider
-} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
-import {
-    DataTypes
-} from "@aave-v3-origin/src/contracts/protocol/libraries/types/DataTypes.sol";
-import {
-    IAaveIncentivesController
-} from "@aave-v3-origin/src/contracts/interfaces/IAaveIncentivesController.sol";
-import {
-    IncentivizedERC20
-} from "@aave-v3-origin/src/contracts/protocol/tokenization/base/IncentivizedERC20.sol";
-import {
-    IUniswapV2Factory
-} from "@uniswap/v2-core/contracts/interfaces/IUniswapV2Factory.sol";
-import {
-    IUniswapV2Router02
-} from "@uniswap/v2-periphery/contracts/interfaces/IUniswapV2Router02.sol";
-import {
-    IUniswapV2Pair
-} from "@uniswap/v2-core/contracts/interfaces/IUniswapV2Pair.sol";
+import {IAaveOracle} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
+import {IPoolAddressesProvider} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
+import {DataTypes} from "@aave-v3-origin/src/contracts/protocol/libraries/types/DataTypes.sol";
+import {IAaveIncentivesController} from "@aave-v3-origin/src/contracts/interfaces/IAaveIncentivesController.sol";
+import {IncentivizedERC20} from "@aave-v3-origin/src/contracts/protocol/tokenization/base/IncentivizedERC20.sol";
+import {IUniswapV2Factory} from "@uniswap/v2-core/contracts/interfaces/IUniswapV2Factory.sol";
+import {IUniswapV2Router02} from "@uniswap/v2-periphery/contracts/interfaces/IUniswapV2Router02.sol";
+import {IUniswapV2Pair} from "@uniswap/v2-core/contracts/interfaces/IUniswapV2Pair.sol";
 
 import {Environment} from "./utils/Environment.sol";
 import {UniswapV2Deployer} from "./utils/UniswapV2Deployer.sol";
@@ -241,34 +225,18 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
     // ============ Setup ============
 
     function _loadDeployedContracts() internal {
-        string memory marketReport = vm.readFile(
-            "reports/local-market-deployment.json"
-        );
+        string memory marketReport = vm.readFile("reports/local-market-deployment.json");
         poolProxy = vm.parseJsonAddress(marketReport, ".poolProxy");
-        poolAddressesProvider = vm.parseJsonAddress(
-            marketReport,
-            ".poolAddressesProvider"
-        );
+        poolAddressesProvider = vm.parseJsonAddress(marketReport, ".poolAddressesProvider");
 
-        string memory tokenomicsReport = vm.readFile(
-            "reports/local-kaskad-tokenomics.json"
-        );
+        string memory tokenomicsReport = vm.readFile("reports/local-kaskad-tokenomics.json");
         kskd = vm.parseJsonAddress(tokenomicsReport, ".kskd");
         governor = vm.parseJsonAddress(tokenomicsReport, ".governor");
         strategy = vm.parseJsonAddress(tokenomicsReport, ".strategy");
-        rewardsController = vm.parseJsonAddress(
-            tokenomicsReport,
-            ".rewardsController"
-        );
+        rewardsController = vm.parseJsonAddress(tokenomicsReport, ".rewardsController");
         stKskdVault = vm.parseJsonAddress(tokenomicsReport, ".stKskdVault");
-        supplyAdjustment = vm.parseJsonAddress(
-            tokenomicsReport,
-            ".supplyAdjustment"
-        );
-        emissionManager = vm.parseJsonAddress(
-            tokenomicsReport,
-            ".emissionManager"
-        );
+        supplyAdjustment = vm.parseJsonAddress(tokenomicsReport, ".supplyAdjustment");
+        emissionManager = vm.parseJsonAddress(tokenomicsReport, ".emissionManager");
 
         oracle = IPoolAddressesProvider(poolAddressesProvider).getPriceOracle();
 
@@ -322,22 +290,17 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
             TokenConfig memory tokenConfig = getTokenConfig(symbols[i]);
             if (tokenConfig.tokenAddress == address(0)) continue;
 
-            DataTypes.ReserveDataLegacy memory data = pool.getReserveData(
-                tokenConfig.tokenAddress
-            );
+            DataTypes.ReserveDataLegacy memory data = pool.getReserveData(tokenConfig.tokenAddress);
 
             if (data.aTokenAddress != address(0)) {
-                IncentivizedERC20(data.aTokenAddress).setIncentivesController(
-                    IAaveIncentivesController(rewardsController)
-                );
+                IncentivizedERC20(data.aTokenAddress)
+                    .setIncentivesController(IAaveIncentivesController(rewardsController));
                 console.log("  aToken connected:", symbols[i]);
             }
 
             if (data.variableDebtTokenAddress != address(0)) {
                 IncentivizedERC20(data.variableDebtTokenAddress)
-                    .setIncentivesController(
-                        IAaveIncentivesController(rewardsController)
-                    );
+                    .setIncentivesController(IAaveIncentivesController(rewardsController));
                 console.log("  debtToken connected:", symbols[i]);
             }
         }
@@ -365,9 +328,7 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
             TokenConfig memory tokenConfig = getTokenConfig(symbols[i]);
             if (tokenConfig.tokenAddress == address(0)) continue;
 
-            DataTypes.ReserveDataLegacy memory data = pool.getReserveData(
-                tokenConfig.tokenAddress
-            );
+            DataTypes.ReserveDataLegacy memory data = pool.getReserveData(tokenConfig.tokenAddress);
 
             if (data.aTokenAddress != address(0)) {
                 supplierBuf[sCount++] = data.aTokenAddress;
@@ -387,18 +348,12 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
         }
 
         if (sCount + bCount > 0) {
-            EmissionManager(emissionManager).configureAssets(
-                supplierAssets,
-                borrowerAssets
-            );
+            EmissionManager(emissionManager).configureAssets(supplierAssets, borrowerAssets);
             console.log("  Configured supplier:", sCount);
             console.log("  Configured borrower:", bCount);
 
             // FIX C-18: Grant DISTRIBUTOR_ROLE to deployer, then distribute
-            EmissionManager(emissionManager).grantRole(
-                EmissionManager(emissionManager).DISTRIBUTOR_ROLE(),
-                deployer
-            );
+            EmissionManager(emissionManager).grantRole(EmissionManager(emissionManager).DISTRIBUTOR_ROLE(), deployer);
             EmissionManager(emissionManager).maybeDistributeEpoch(0);
             console.log("  Distributed epoch 0 emission to RewardsController");
         }
@@ -406,14 +361,10 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
 
     function _setupUsers() internal {
         // Users are from test mnemonic indices 0-4
-        string
-            memory mnemonic = "test test test test test test test test test test test junk";
+        string memory mnemonic = "test test test test test test test test test test test junk";
 
         for (uint256 i = 0; i < NUM_USERS; i++) {
-            (address user, uint256 key) = deriveRememberKey(
-                mnemonic,
-                uint32(i)
-            );
+            (address user, uint256 key) = deriveRememberKey(mnemonic, uint32(i));
             users.push(user);
             userKeys.push(key);
             console.log("User", i, ":", user);
@@ -453,18 +404,10 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
             return;
         }
 
-        _addKskdPairLiquidity(
-            token,
-            tokenPrice,
-            getTokenConfig(symbol).decimals
-        );
+        _addKskdPairLiquidity(token, tokenPrice, getTokenConfig(symbol).decimals);
     }
 
-    function _addKskdPairLiquidity(
-        address token,
-        uint256 tokenPrice,
-        uint8 decimals
-    ) internal {
+    function _addKskdPairLiquidity(address token, uint256 tokenPrice, uint8 decimals) internal {
         uint256 kskdPrice = _getKskdPrice();
         uint256 tokenAmount = (KSKD_LIQUIDITY * kskdPrice) / tokenPrice;
         tokenAmount = (tokenAmount * (10 ** decimals)) / 1e18;
@@ -490,7 +433,7 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
 
     function _getKskdPrice() internal pure returns (uint256) {
         // KSKD is not in Aave oracle, use fixed price $0.10
-        return 0.10e8; // $0.10 default
+        return 0.1e8; // $0.10 default
     }
 
     function _safeGetAssetPrice(address token) internal view returns (uint256) {
@@ -529,9 +472,7 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
         // Phase 2: Borrow (after liquidity is available)
         console.log("\n--- Creating borrows ---");
         for (uint256 u = 0; u < users.length; u++) {
-            uint256 seed = uint256(
-                keccak256(abi.encodePacked(block.timestamp, u))
-            );
+            uint256 seed = uint256(keccak256(abi.encodePacked(block.timestamp, u)));
             _borrowForUser(users[u], seed, userKeys[u]);
         }
 
@@ -551,17 +492,11 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
             if (price == 0) continue;
 
             uint256 liquidityUsd = 5_000 * 1e8;
-            uint256 amount = (liquidityUsd * (10 ** tokenConfig.decimals)) /
-                price;
+            uint256 amount = (liquidityUsd * (10 ** tokenConfig.decimals)) / price;
 
             IMintable(tokenConfig.tokenAddress).mint(deployer, amount);
             IERC20(tokenConfig.tokenAddress).approve(poolProxy, amount);
-            IPool(poolProxy).supply(
-                tokenConfig.tokenAddress,
-                amount,
-                deployer,
-                0
-            );
+            IPool(poolProxy).supply(tokenConfig.tokenAddress, amount, deployer, 0);
             console.log("  Added liquidity for", symbols[i]);
         }
     }
@@ -574,18 +509,13 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
             TokenConfig memory tokenConfig = getTokenConfig(symbols[i]);
             if (tokenConfig.tokenAddress == address(0)) continue;
 
-            address aToken = IPool(poolProxy)
-                .getReserveData(tokenConfig.tokenAddress)
-                .aTokenAddress;
+            address aToken = IPool(poolProxy).getReserveData(tokenConfig.tokenAddress).aTokenAddress;
             if (aToken == address(0)) continue;
 
-            uint256 totalLiquidity = IERC20(tokenConfig.tokenAddress).balanceOf(
-                aToken
-            );
+            uint256 totalLiquidity = IERC20(tokenConfig.tokenAddress).balanceOf(aToken);
             if (totalLiquidity == 0) continue;
 
-            (, , , , , uint256 healthFactor) = IPool(poolProxy)
-                .getUserAccountData(deployer);
+            (,,,,, uint256 healthFactor) = IPool(poolProxy).getUserAccountData(deployer);
             if (healthFactor < 1.5e18) {
                 console.log("  Skipping borrow - health factor too low");
                 continue;
@@ -594,13 +524,7 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
             uint256 borrowAmount = (totalLiquidity * 30) / 100;
             if (borrowAmount == 0) continue;
 
-            IPool(poolProxy).borrow(
-                tokenConfig.tokenAddress,
-                borrowAmount,
-                2,
-                0,
-                deployer
-            );
+            IPool(poolProxy).borrow(tokenConfig.tokenAddress, borrowAmount, 2, 0, deployer);
             console.log("  Borrowed 30% of", symbols[i]);
         }
     }
@@ -610,9 +534,7 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
         uint256 userKey = userKeys[userIndex];
         console.log("\nUser", userIndex, "positions:");
 
-        uint256 seed = uint256(
-            keccak256(abi.encodePacked(block.timestamp, userIndex))
-        );
+        uint256 seed = uint256(keccak256(abi.encodePacked(block.timestamp, userIndex)));
 
         // Supply tokens
         _supplyForUser(user, seed, userKey);
@@ -621,17 +543,9 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
         _stakeForUser(user, seed, userKey);
     }
 
-    function _supplyForUser(
-        address user,
-        uint256 seed,
-        uint256 userKey
-    ) internal {
+    function _supplyForUser(address user, uint256 seed, uint256 userKey) internal {
         string[] memory symbols = getTokenSymbols();
-        uint256 supplyUsd = _randomRange(
-            seed,
-            BASE_SUPPLY_USD,
-            SUPPLY_VARIANCE_PCT
-        );
+        uint256 supplyUsd = _randomRange(seed, BASE_SUPPLY_USD, SUPPLY_VARIANCE_PCT);
         uint256 tokenSeed = seed >> 128;
 
         for (uint256 t = 0; t < symbols.length; t++) {
@@ -649,12 +563,7 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
         }
     }
 
-    function _doSupply(
-        address user,
-        uint256 userKey,
-        address token,
-        uint256 amount
-    ) internal {
+    function _doSupply(address user, uint256 userKey, address token, uint256 amount) internal {
         console.log("  Supply:", amount, "of", token);
         IMintable(token).mint(user, amount);
         vm.stopBroadcast();
@@ -666,27 +575,16 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
         vm.startBroadcast(deployerKey);
     }
 
-    function _borrowForUser(
-        address user,
-        uint256 seed,
-        uint256 userKey
-    ) internal {
+    function _borrowForUser(address user, uint256 seed, uint256 userKey) internal {
         if (poolProxy == address(0)) {
             console.log("  Skipped - no pool");
             return;
         }
 
-        uint256 borrowSeed = uint256(
-            keccak256(abi.encodePacked(seed, "borrow"))
-        );
-        uint256 borrowRatio = _randomRange(
-            borrowSeed,
-            BORROW_RATIO_BASE * 100,
-            BORROW_RATIO_VARIANCE
-        );
+        uint256 borrowSeed = uint256(keccak256(abi.encodePacked(seed, "borrow")));
+        uint256 borrowRatio = _randomRange(borrowSeed, BORROW_RATIO_BASE * 100, BORROW_RATIO_VARIANCE);
 
-        (uint256 totalCollateral, , , , , ) = IPool(poolProxy)
-            .getUserAccountData(user);
+        (uint256 totalCollateral,,,,,) = IPool(poolProxy).getUserAccountData(user);
         console.log("  Collateral USD:", totalCollateral / 1e8);
         if ((totalCollateral * borrowRatio) / 10000 < 1e8) {
             console.log("  User skipped (low collateral)");
@@ -700,27 +598,19 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
             return;
         }
 
-        uint256 borrowAmt = (((totalCollateral * borrowRatio) / 10000) * 1e6) /
-            price;
+        uint256 borrowAmt = (((totalCollateral * borrowRatio) / 10000) * 1e6) / price;
 
         console.log("  Borrow USDC:", borrowAmt / 1e6, "USD");
         _doBorrow(user, userKey, usdc, borrowAmt);
     }
 
-    function _doBorrow(
-        address user,
-        uint256 userKey,
-        address token,
-        uint256 amount
-    ) internal {
+    function _doBorrow(address user, uint256 userKey, address token, uint256 amount) internal {
         if (amount < 1e6) {
             console.log("  Borrow skipped (too small):", amount);
             return;
         }
 
-        (, , , , , uint256 healthFactor) = IPool(poolProxy).getUserAccountData(
-            user
-        );
+        (,,,,, uint256 healthFactor) = IPool(poolProxy).getUserAccountData(user);
         if (healthFactor < 1.5e18) {
             console.log("  Borrow skipped (health factor too low)");
             return;
@@ -735,11 +625,7 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
         vm.startBroadcast(deployerKey);
     }
 
-    function _stakeForUser(
-        address user,
-        uint256 seed,
-        uint256 userKey
-    ) internal {
+    function _stakeForUser(address user, uint256 seed, uint256 userKey) internal {
         if (kskd == address(0) || stKskdVault == address(0)) {
             console.log("  Skipped - no KSKD or stKSKD vault");
             return;
@@ -785,9 +671,7 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
 
     /// @notice Simulate realistic market behavior during epoch
     function _simulateMarketActivity(uint256 epochIndex) internal {
-        uint256 seed = uint256(
-            keccak256(abi.encodePacked("market", epochIndex))
-        );
+        uint256 seed = uint256(keccak256(abi.encodePacked("market", epochIndex)));
 
         for (uint256 u = 0; u < users.length; u++) {
             uint256 userSeed = uint256(keccak256(abi.encodePacked(seed, u)));
@@ -799,35 +683,21 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
 
             // 20% chance of additional supply
             if ((userSeed >> 8) % 100 < 20) {
-                _simulateAdditionalSupply(
-                    users[u],
-                    userKeys[u],
-                    userSeed >> 16
-                );
+                _simulateAdditionalSupply(users[u], userKeys[u], userSeed >> 16);
             }
 
             // 15% chance of additional borrow
             if ((userSeed >> 24) % 100 < 15) {
-                _simulateAdditionalBorrow(
-                    users[u],
-                    userKeys[u],
-                    userSeed >> 32
-                );
+                _simulateAdditionalBorrow(users[u], userKeys[u], userSeed >> 32);
             }
         }
     }
 
-    function _simulateRepayment(
-        address user,
-        uint256 userKey,
-        uint256 seed
-    ) internal {
+    function _simulateRepayment(address user, uint256 userKey, uint256 seed) internal {
         address usdc = getTokenConfig("USDC").tokenAddress;
 
         // Get current debt
-        (, , uint256 debtBase, , , ) = IPool(poolProxy).getUserAccountData(
-            user
-        );
+        (,, uint256 debtBase,,,) = IPool(poolProxy).getUserAccountData(user);
         if (debtBase < 10e8) return; // Less than $10 debt
 
         // Repay 10-50% of debt
@@ -849,11 +719,7 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
         vm.startBroadcast(deployerKey);
     }
 
-    function _simulateAdditionalSupply(
-        address user,
-        uint256 userKey,
-        uint256 seed
-    ) internal {
+    function _simulateAdditionalSupply(address user, uint256 userKey, uint256 seed) internal {
         string[] memory symbols = getTokenSymbols();
         uint256 tokenIndex = seed % symbols.length;
         TokenConfig memory tokenConfig = getTokenConfig(symbols[tokenIndex]);
@@ -880,16 +746,11 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
         vm.startBroadcast(deployerKey);
     }
 
-    function _simulateAdditionalBorrow(
-        address user,
-        uint256 userKey,
-        uint256 seed
-    ) internal {
+    function _simulateAdditionalBorrow(address user, uint256 userKey, uint256 seed) internal {
         address usdc = getTokenConfig("USDC").tokenAddress;
 
         // Check available borrow
-        (, , uint256 availableBorrow, , , ) = IPool(poolProxy)
-            .getUserAccountData(user);
+        (,, uint256 availableBorrow,,,) = IPool(poolProxy).getUserAccountData(user);
         if (availableBorrow < 10e8) return; // Less than $10 available
 
         // Borrow 5-20% of available
@@ -899,9 +760,7 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
 
         if (borrowAmount < 1e6) return;
 
-        (, , , , , uint256 healthFactor) = IPool(poolProxy).getUserAccountData(
-            user
-        );
+        (,,,,, uint256 healthFactor) = IPool(poolProxy).getUserAccountData(user);
         if (healthFactor < 1.5e18) return;
 
         vm.stopBroadcast();
@@ -943,17 +802,11 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
     }
 
     function _usersVote(uint256 voteEpoch) internal {
-        DecisionParams.Decision decision = DecisionParams
-            .Decision
-            .TVL_MIN_SUPPLY_USD;
+        DecisionParams.Decision decision = DecisionParams.Decision.TVL_MIN_SUPPLY_USD;
         IKaskadStrategy strat = KaskadGovernor(governor).strategy();
 
         for (uint256 u = 0; u < users.length; u++) {
-            bool alreadyVoted = KaskadGovernor(governor).hasVoted(
-                voteEpoch,
-                users[u],
-                decision
-            );
+            bool alreadyVoted = KaskadGovernor(governor).hasVoted(voteEpoch, users[u], decision);
             if (alreadyVoted) continue;
 
             uint256 weight = strat.votingWeight(users[u]);
@@ -978,11 +831,7 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
 
         json = vm.serializeAddress("local", "uniswapFactory", address(factory));
         json = vm.serializeAddress("local", "uniswapRouter", address(router));
-        json = vm.serializeUint(
-            "local",
-            "epochsSimulated",
-            NUM_EPOCHS_TO_SIMULATE
-        );
+        json = vm.serializeUint("local", "epochsSimulated", NUM_EPOCHS_TO_SIMULATE);
         json = vm.serializeUint("local", "usersWithPositions", users.length);
         json = vm.serializeUint("local", "timestamp", block.timestamp);
 
@@ -996,11 +845,7 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
         // Serialize snapshots as uint
         string memory snapshotsJson = "";
         snapshotsJson = vm.serializeUint("snapshots", "ready", snapshotReady);
-        snapshotsJson = vm.serializeUint(
-            "snapshots",
-            "positions",
-            snapshotPositions
-        );
+        snapshotsJson = vm.serializeUint("snapshots", "positions", snapshotPositions);
         snapshotsJson = vm.serializeUint("snapshots", "epochs", snapshotEpochs);
         json = vm.serializeString("local", "snapshots", snapshotsJson);
 
@@ -1010,11 +855,7 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
 
     // ============ Helpers ============
 
-    function _randomRange(
-        uint256 seed,
-        uint256 base,
-        uint256 variancePct
-    ) internal pure returns (uint256) {
+    function _randomRange(uint256 seed, uint256 base, uint256 variancePct) internal pure returns (uint256) {
         // Cap variance to avoid underflow
         if (variancePct >= 100) variancePct = 99;
         uint256 variance = (base * variancePct) / 100;
@@ -1038,9 +879,7 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
         // Update forge internal state
         vm.warp(newTime);
         // Set next block timestamp on Anvil and mine a block
-        string memory params = string(
-            abi.encodePacked("[", vm.toString(newTime), "]")
-        );
+        string memory params = string(abi.encodePacked("[", vm.toString(newTime), "]"));
         vm.rpc("evm_setNextBlockTimestamp", params);
         vm.rpc("evm_mine", "[]");
         // Resume broadcast
@@ -1054,9 +893,7 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
             vm.stopBroadcast();
             vm.warp(targetTimestamp);
             // Set next block timestamp on Anvil and mine a block
-            string memory params = string(
-                abi.encodePacked("[", vm.toString(targetTimestamp), "]")
-            );
+            string memory params = string(abi.encodePacked("[", vm.toString(targetTimestamp), "]"));
             vm.rpc("evm_setNextBlockTimestamp", params);
             vm.rpc("evm_mine", "[]");
             // Resume broadcast

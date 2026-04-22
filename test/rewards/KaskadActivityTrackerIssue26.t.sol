@@ -30,19 +30,9 @@ contract KaskadActivityTrackerIssue26Test is Test {
         rewards = new Issue26MockRewards();
         asset = new Issue26MockScaledToken();
 
-        rewards.setAsset(
-            address(asset),
-            REWARD,
-            18,
-            startTs,
-            EMISSION_PER_SECOND
-        );
+        rewards.setAsset(address(asset), REWARD, 18, startTs, EMISSION_PER_SECOND);
 
-        tracker = new KaskadActivityTracker(
-            strategy,
-            KaskadRewardsController(address(rewards)),
-            startTs
-        );
+        tracker = new KaskadActivityTracker(strategy, KaskadRewardsController(address(rewards)), startTs);
     }
 
     function testMidEpochFirstDepositUsesEpochStartCache() public {
@@ -53,15 +43,8 @@ contract KaskadActivityTrackerIssue26Test is Test {
         _handleAction(bob);
 
         vm.warp(startTs + 10 days);
-        rewards.simulateEmissionConfigUpdate(
-            address(asset),
-            100e18,
-            EMISSION_PER_SECOND
-        );
-        uint256 storedIndexAfterMidEpochUpdate = rewards.getRewardIndex(
-            address(asset),
-            REWARD
-        );
+        rewards.simulateEmissionConfigUpdate(address(asset), 100e18, EMISSION_PER_SECOND);
+        uint256 storedIndexAfterMidEpochUpdate = rewards.getRewardIndex(address(asset), REWARD);
         assertGt(storedIndexAfterMidEpochUpdate, 0);
 
         uint256 depositTs = startTs + 15 days;
@@ -74,23 +57,14 @@ contract KaskadActivityTrackerIssue26Test is Test {
 
         _handleAction(alice);
 
-        (
-            uint64 lastClaimedEpoch,
-            uint128 userIndex,
-            bool initialized
-        ) = tracker._userRewards(alice, address(asset), REWARD);
+        (uint64 lastClaimedEpoch, uint128 userIndex, bool initialized) =
+            tracker._userRewards(alice, address(asset), REWARD);
 
         assertTrue(initialized);
         assertEq(lastClaimedEpoch, 0);
         assertEq(uint256(userIndex), 0);
-        assertLt(
-            uint256(userIndex),
-            rewards.getRewardIndex(address(asset), REWARD)
-        );
-        assertGt(
-            rewards.getCurrentRewardIndex(address(asset), REWARD),
-            rewards.getRewardIndex(address(asset), REWARD)
-        );
+        assertLt(uint256(userIndex), rewards.getRewardIndex(address(asset), REWARD));
+        assertGt(rewards.getCurrentRewardIndex(address(asset), REWARD), rewards.getRewardIndex(address(asset), REWARD));
 
         vm.warp(_epochEnd(0) + 5 days);
         _handleAction(alice);
@@ -138,9 +112,7 @@ contract Issue26MockStrategy is IKaskadStrategy {
 
     function syncParticipation(address) external override {}
 
-    function userEpochState(
-        address user
-    )
+    function userEpochState(address user)
         external
         view
         override
@@ -148,29 +120,14 @@ contract Issue26MockStrategy is IKaskadStrategy {
     {
         uint64 supplierSince = supplierEligibleSinceMap[user];
         uint64 borrowerSince = borrowerEligibleSinceMap[user];
-        return (
-            0,
-            0,
-            0,
-            supplierSince,
-            borrowerSince,
-            0,
-            supplierSince != 0,
-            borrowerSince != 0
-        );
+        return (0, 0, 0, supplierSince, borrowerSince, 0, supplierSince != 0, borrowerSince != 0);
     }
 
-    function isEligibleSupplier(
-        address user,
-        uint256
-    ) external view override returns (bool) {
+    function isEligibleSupplier(address user, uint256) external view override returns (bool) {
         return supplierEligibleSinceMap[user] != 0;
     }
 
-    function isEligibleBorrower(
-        address user,
-        uint256
-    ) external view override returns (bool) {
+    function isEligibleBorrower(address user, uint256) external view override returns (bool) {
         return borrowerEligibleSinceMap[user] != 0;
     }
 
@@ -188,12 +145,7 @@ contract Issue26MockStrategy is IKaskadStrategy {
         return 0;
     }
 
-    function supplyAdjustmentShareBpsGov()
-        external
-        pure
-        override
-        returns (uint16)
-    {
+    function supplyAdjustmentShareBpsGov() external pure override returns (uint16) {
         return 0;
     }
 
@@ -205,12 +157,7 @@ contract Issue26MockStrategy is IKaskadStrategy {
         return 0;
     }
 
-    function undistributedToNextEpochBps()
-        external
-        pure
-        override
-        returns (uint16)
-    {
+    function undistributedToNextEpochBps() external pure override returns (uint16) {
         return 0;
     }
 
@@ -251,8 +198,7 @@ contract Issue26MockRewards {
     }
 
     mapping(address => RewardState) public rewardStateByAsset;
-    mapping(address => mapping(address => mapping(address => uint256)))
-        public accruedByUser;
+    mapping(address => mapping(address => mapping(address => uint256))) public accruedByUser;
     mapping(uint256 => mapping(address => uint256)) public undistributedByEpoch;
 
     uint256[] public updateEpochEnds;
@@ -278,16 +224,11 @@ contract Issue26MockRewards {
         return updateEpochEnds.length;
     }
 
-    function getAssetAvailableRewardsCount(
-        address
-    ) external pure returns (uint256) {
+    function getAssetAvailableRewardsCount(address) external pure returns (uint256) {
         return 1;
     }
 
-    function getAssetReward(
-        address asset,
-        uint256
-    ) external view returns (address) {
+    function getAssetReward(address asset, uint256) external view returns (address) {
         return rewardStateByAsset[asset].reward;
     }
 
@@ -295,33 +236,22 @@ contract Issue26MockRewards {
         return rewardStateByAsset[asset].decimals;
     }
 
-    function getRewardIndex(
-        address asset,
-        address
-    ) external view returns (uint256) {
+    function getRewardIndex(address asset, address) external view returns (uint256) {
         return rewardStateByAsset[asset].index;
     }
 
-    function getCurrentRewardIndex(
-        address asset,
-        address
-    ) external view returns (uint256) {
+    function getCurrentRewardIndex(address asset, address) external view returns (uint256) {
         RewardState memory state = rewardStateByAsset[asset];
         uint256 totalSupply = Issue26MockScaledToken(asset).scaledTotalSupply();
         return _previewIndex(state, totalSupply, block.timestamp);
     }
 
-    function updateRewardIndexForTracker(
-        address asset,
-        address,
-        uint256 totalSupply,
-        uint256 epochEndTimestamp
-    ) external returns (uint256) {
+    function updateRewardIndexForTracker(address asset, address, uint256 totalSupply, uint256 epochEndTimestamp)
+        external
+        returns (uint256)
+    {
         RewardState storage state = rewardStateByAsset[asset];
-        uint256 effectiveTimestamp = _effectiveTimestamp(
-            state.lastUpdateTimestamp,
-            epochEndTimestamp
-        );
+        uint256 effectiveTimestamp = _effectiveTimestamp(state.lastUpdateTimestamp, epochEndTimestamp);
 
         state.index = _previewIndex(state, totalSupply, effectiveTimestamp);
         state.lastUpdateTimestamp = effectiveTimestamp;
@@ -332,46 +262,26 @@ contract Issue26MockRewards {
         return state.index;
     }
 
-    function simulateEmissionConfigUpdate(
-        address asset,
-        uint256 totalSupply,
-        uint256 newEmissionPerSecond
-    ) external {
+    function simulateEmissionConfigUpdate(address asset, uint256 totalSupply, uint256 newEmissionPerSecond) external {
         RewardState storage state = rewardStateByAsset[asset];
         state.index = _previewIndex(state, totalSupply, block.timestamp);
         state.lastUpdateTimestamp = block.timestamp;
         state.emissionPerSecond = newEmissionPerSecond;
     }
 
-    function recordAccruedReward(
-        address user,
-        address asset,
-        address reward,
-        uint256 amount
-    ) external {
+    function recordAccruedReward(address user, address asset, address reward, uint256 amount) external {
         accruedByUser[user][asset][reward] += amount;
     }
 
-    function recordUndistributed(
-        uint256 epoch,
-        address reward,
-        uint256 amount
-    ) external {
+    function recordUndistributed(uint256 epoch, address reward, uint256 amount) external {
         undistributedByEpoch[epoch][reward] += amount;
     }
 
-    function accrued(
-        address user,
-        address asset,
-        address reward
-    ) external view returns (uint256) {
+    function accrued(address user, address asset, address reward) external view returns (uint256) {
         return accruedByUser[user][asset][reward];
     }
 
-    function undistributed(
-        uint256 epoch,
-        address reward
-    ) external view returns (uint256) {
+    function undistributed(uint256 epoch, address reward) external view returns (uint256) {
         return undistributedByEpoch[epoch][reward];
     }
 
@@ -379,35 +289,25 @@ contract Issue26MockRewards {
         assets = new address[](0);
     }
 
-    function _previewIndex(
-        RewardState memory state,
-        uint256 totalSupply,
-        uint256 targetTimestamp
-    ) internal pure returns (uint256) {
-        if (
-            totalSupply == 0 ||
-            state.emissionPerSecond == 0 ||
-            targetTimestamp <= state.lastUpdateTimestamp
-        ) {
+    function _previewIndex(RewardState memory state, uint256 totalSupply, uint256 targetTimestamp)
+        internal
+        pure
+        returns (uint256)
+    {
+        if (totalSupply == 0 || state.emissionPerSecond == 0 || targetTimestamp <= state.lastUpdateTimestamp) {
             return state.index;
         }
 
         uint256 timeDelta = targetTimestamp - state.lastUpdateTimestamp;
-        return
-            state.index +
-            (state.emissionPerSecond * timeDelta * 1e18) /
-            totalSupply;
+        return state.index + (state.emissionPerSecond * timeDelta * 1e18) / totalSupply;
     }
 
-    function _effectiveTimestamp(
-        uint256 lastUpdateTimestamp,
-        uint256 epochEndTimestamp
-    ) internal view returns (uint256) {
-        if (
-            epochEndTimestamp == 0 ||
-            lastUpdateTimestamp > epochEndTimestamp ||
-            block.timestamp <= epochEndTimestamp
-        ) {
+    function _effectiveTimestamp(uint256 lastUpdateTimestamp, uint256 epochEndTimestamp)
+        internal
+        view
+        returns (uint256)
+    {
+        if (epochEndTimestamp == 0 || lastUpdateTimestamp > epochEndTimestamp || block.timestamp <= epochEndTimestamp) {
             return block.timestamp;
         }
 

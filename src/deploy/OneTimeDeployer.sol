@@ -2,16 +2,10 @@
 pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {
-    IPoolAddressesProvider
-} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
-import {
-    IAaveOracle
-} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
+import {IPoolAddressesProvider} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
+import {IAaveOracle} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
 
-import {
-    IUniswapV2Factory
-} from "@uniswap/v2-core/contracts/interfaces/IUniswapV2Factory.sol";
+import {IUniswapV2Factory} from "@uniswap/v2-core/contracts/interfaces/IUniswapV2Factory.sol";
 
 // Core contracts
 import {KSKD} from "src/KSKD.sol";
@@ -93,11 +87,7 @@ contract OneTimeDeployer {
     address[] public kskdPairs;
 
     // ============ Events ============
-    event DeploymentComplete(
-        address indexed teamMultisig,
-        address indexed governor,
-        address indexed kskd
-    );
+    event DeploymentComplete(address indexed teamMultisig, address indexed governor, address indexed kskd);
     event PairCreated(address indexed asset, address indexed pair);
 
     constructor(DeployConfig memory config) {
@@ -119,17 +109,11 @@ contract OneTimeDeployer {
         address[] memory emptyTokens = new address[](0);
         core.basket = address(
             new Basket4626(
-                "Kaskad DAO Basket",
-                "KSKD-BASKET",
-                emptyTokens,
-                IAaveOracle(config.oracle),
-                core.teamMultisig
+                "Kaskad DAO Basket", "KSKD-BASKET", emptyTokens, IAaveOracle(config.oracle), core.teamMultisig
             )
         );
 
-        core.emissionVault = address(
-            new KSKDEmissionVault(config.epochStartTimestamp)
-        );
+        core.emissionVault = address(new KSKDEmissionVault(config.epochStartTimestamp));
     }
 
     function _deployToken(DeployConfig memory config) internal {
@@ -139,45 +123,23 @@ contract OneTimeDeployer {
 
         core.kskd = address(
             new KSKD(
-                "Kaskad",
-                "KSKD",
-                core.emissionVault,
-                core.teamMultisig,
-                predictedTeamVesting,
-                config.ecosystemTreasury
+                "Kaskad", "KSKD", core.emissionVault, core.teamMultisig, predictedTeamVesting, config.ecosystemTreasury
             )
         );
 
-        core.stKskdVault = address(
-            new StKSKDVault(
-                KSKD(core.kskd),
-                "Staked KSKD",
-                "stKSKD",
-                config.teamMultisig
-            )
-        );
+        core.stKskdVault = address(new StKSKDVault(KSKD(core.kskd), "Staked KSKD", "stKSKD", config.teamMultisig));
 
         core.supplyAdjustment = address(new SupplyAdjustment());
 
-        dao.communityVesting = address(
-            new CommunityRoundVesting(IERC20(core.kskd), core.teamMultisig)
-        );
+        dao.communityVesting = address(new CommunityRoundVesting(IERC20(core.kskd), core.teamMultisig));
 
-        dao.teamVesting = address(
-            new TeamVesting(IERC20(core.kskd), core.teamMultisig)
-        );
+        dao.teamVesting = address(new TeamVesting(IERC20(core.kskd), core.teamMultisig));
 
-        require(
-            dao.teamVesting == predictedTeamVesting,
-            "TeamVesting address mismatch"
-        );
+        require(dao.teamVesting == predictedTeamVesting, "TeamVesting address mismatch");
     }
 
     /// @dev Compute CREATE address for this contract at given nonce offset
-    function _computeCreateAddress(
-        address deployer,
-        uint256 nonceOffset
-    ) internal view returns (address) {
+    function _computeCreateAddress(address deployer, uint256 nonceOffset) internal view returns (address) {
         // Get current contract's nonce (increments with each new contract creation)
         // In constructor, nonce starts at 1 and increments
         // After _deployCore: nonce = 3 (basket + emissionVault + 1 initial)
@@ -188,76 +150,43 @@ contract OneTimeDeployer {
 
         // RLP encode: if nonce < 0x80, it's encoded directly
         if (nonce <= 0x7f) {
-            return
-                address(
-                    uint160(
-                        uint256(
-                            keccak256(
-                                abi.encodePacked(
-                                    bytes1(0xd6),
-                                    bytes1(0x94),
-                                    deployer,
-                                    bytes1(uint8(nonce))
-                                )
-                            )
-                        )
-                    )
-                );
+            return address(
+                uint160(
+                    uint256(keccak256(abi.encodePacked(bytes1(0xd6), bytes1(0x94), deployer, bytes1(uint8(nonce)))))
+                )
+            );
         } else if (nonce <= 0xff) {
-            return
-                address(
-                    uint160(
-                        uint256(
-                            keccak256(
-                                abi.encodePacked(
-                                    bytes1(0xd7),
-                                    bytes1(0x94),
-                                    deployer,
-                                    bytes1(0x81),
-                                    bytes1(uint8(nonce))
-                                )
-                            )
+            return address(
+                uint160(
+                    uint256(
+                        keccak256(
+                            abi.encodePacked(bytes1(0xd7), bytes1(0x94), deployer, bytes1(0x81), bytes1(uint8(nonce)))
                         )
                     )
-                );
+                )
+            );
         } else {
-            return
-                address(
-                    uint160(
-                        uint256(
-                            keccak256(
-                                abi.encodePacked(
-                                    bytes1(0xd8),
-                                    bytes1(0x94),
-                                    deployer,
-                                    bytes1(0x82),
-                                    bytes2(uint16(nonce))
-                                )
-                            )
+            return address(
+                uint160(
+                    uint256(
+                        keccak256(
+                            abi.encodePacked(bytes1(0xd8), bytes1(0x94), deployer, bytes1(0x82), bytes2(uint16(nonce)))
                         )
                     )
-                );
+                )
+            );
         }
     }
 
     function _deployDao(DeployConfig memory config) internal {
         dao.strategy = address(
             new KaskadStrategy(
-                IERC20(core.basket),
-                KSKD(core.kskd),
-                config.poolProvider,
-                core.teamMultisig,
-                config.epochStartTimestamp
+                IERC20(core.basket), KSKD(core.kskd), config.poolProvider, core.teamMultisig, config.epochStartTimestamp
             )
         );
 
-        dao.governor = address(
-            new KaskadGovernor(
-                KaskadStrategy(dao.strategy),
-                core.teamMultisig,
-                config.epochStartTimestamp
-            )
-        );
+        dao.governor =
+            address(new KaskadGovernor(KaskadStrategy(dao.strategy), core.teamMultisig, config.epochStartTimestamp));
     }
 
     function _deployRewards(DeployConfig memory config) internal {
@@ -284,9 +213,7 @@ contract OneTimeDeployer {
 
         dao.activityTracker = address(
             new KaskadActivityTracker(
-                KaskadStrategy(dao.strategy),
-                KaskadRewardsController(dao.rewardsController),
-                config.epochStartTimestamp
+                KaskadStrategy(dao.strategy), KaskadRewardsController(dao.rewardsController), config.epochStartTimestamp
             )
         );
     }
@@ -324,29 +251,17 @@ contract OneTimeDeployer {
 
     function _wireContracts(DeployConfig memory config) internal {
         // EmissionVault
-        KSKDEmissionVault(core.emissionVault).initialize(
-            IERC20(core.kskd),
-            dao.emissionManager
-        );
+        KSKDEmissionVault(core.emissionVault).initialize(IERC20(core.kskd), dao.emissionManager);
 
         // Strategy
-        KaskadStrategy(dao.strategy).initialize(
-            KaskadGovernor(dao.governor),
-            core.stKskdVault
-        );
+        KaskadStrategy(dao.strategy).initialize(KaskadGovernor(dao.governor), core.stKskdVault);
 
         // SupplyAdjustment (admin = multisig for governance control)
-        SupplyAdjustment(core.supplyAdjustment).initialize(
-            KSKD(core.kskd),
-            IAaveOracle(config.oracle),
-            Basket4626(core.basket),
-            core.teamMultisig
-        );
+        SupplyAdjustment(core.supplyAdjustment)
+            .initialize(KSKD(core.kskd), IAaveOracle(config.oracle), Basket4626(core.basket), core.teamMultisig);
 
         // CommunityVesting
-        CommunityRoundVesting(dao.communityVesting).initialize(
-            growth.growthPool
-        );
+        CommunityRoundVesting(dao.communityVesting).initialize(growth.growthPool);
 
         // DaoSplitter
         DaoRevenueSplitter(growth.daoSplitter).initialize(dao.strategy);
@@ -358,15 +273,11 @@ contract OneTimeDeployer {
         EmissionManager(dao.emissionManager).initialize(dao.rewardsController);
 
         // RewardsController → ActivityTracker
-        KaskadRewardsController(dao.rewardsController).initialize(
-            dao.activityTracker
-        );
+        KaskadRewardsController(dao.rewardsController).initialize(dao.activityTracker);
 
         // Grant GROWTH_POOL_ROLE to GrowthPool for notifyGrowthPoolReward
-        EmissionManager(dao.emissionManager).grantRole(
-            EmissionManager(dao.emissionManager).GROWTH_POOL_ROLE(),
-            growth.growthPool
-        );
+        EmissionManager(dao.emissionManager)
+            .grantRole(EmissionManager(dao.emissionManager).GROWTH_POOL_ROLE(), growth.growthPool);
     }
 
     function _finalize(DeployConfig memory config) internal {
@@ -376,10 +287,7 @@ contract OneTimeDeployer {
         }
     }
 
-    function _createPairs(
-        IUniswapV2Factory factory,
-        address[] memory assets
-    ) internal {
+    function _createPairs(IUniswapV2Factory factory, address[] memory assets) internal {
         for (uint256 i = 0; i < assets.length; i++) {
             if (assets[i] == address(0)) continue;
 

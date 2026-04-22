@@ -42,27 +42,19 @@ contract SupplyAdjustment is Initializable, Ownable, Pausable, ReentrancyGuard {
 
     // ============ Events ============
     event SlippageUpdated(uint16 oldBps, uint16 newBps);
-    event BuybackExecuted(
-        address indexed keeper,
-        address indexed asset,
-        uint256 assetAmount,
-        uint256 kskdBurned
-    );
+    event BuybackExecuted(address indexed keeper, address indexed asset, uint256 assetAmount, uint256 kskdBurned);
     event BasketRedeemed(uint256 sharesRedeemed, uint256 assetsReceived);
 
     constructor() Ownable(msg.sender) {}
 
     /// @notice Initialize contract (one-time)
-    function initialize(
-        KSKD kskd_,
-        IAaveOracle oracle_,
-        Basket4626 basket_,
-        address admin_
-    ) external initializer {
-        if (address(kskd_) == address(0) || address(oracle_) == address(0))
+    function initialize(KSKD kskd_, IAaveOracle oracle_, Basket4626 basket_, address admin_) external initializer {
+        if (address(kskd_) == address(0) || address(oracle_) == address(0)) {
             revert ZeroAddress();
-        if (address(basket_) == address(0) || admin_ == address(0))
+        }
+        if (address(basket_) == address(0) || admin_ == address(0)) {
             revert ZeroAddress();
+        }
 
         KSKD_TOKEN = kskd_;
         ORACLE = oracle_;
@@ -74,10 +66,7 @@ contract SupplyAdjustment is Initializable, Ownable, Pausable, ReentrancyGuard {
 
     /// @notice Update slippage/discount tolerance (1-5% range)
     function setSlippage(uint16 newSlippageBps) external onlyOwner {
-        if (
-            newSlippageBps < MIN_SLIPPAGE_BPS ||
-            newSlippageBps > MAX_SLIPPAGE_BPS
-        ) revert SlippageOutOfBounds();
+        if (newSlippageBps < MIN_SLIPPAGE_BPS || newSlippageBps > MAX_SLIPPAGE_BPS) revert SlippageOutOfBounds();
         emit SlippageUpdated(slippageBps, newSlippageBps);
         slippageBps = newSlippageBps;
     }
@@ -88,10 +77,7 @@ contract SupplyAdjustment is Initializable, Ownable, Pausable, ReentrancyGuard {
         uint256 shares = IERC20(address(BASKET)).balanceOf(address(this));
         if (shares == 0) return;
 
-        (, uint256[] memory amounts) = BASKET.redeemProRata(
-            shares,
-            address(this)
-        );
+        (, uint256[] memory amounts) = BASKET.redeemProRata(shares, address(this));
 
         uint256 totalAssets = 0;
         for (uint256 i = 0; i < amounts.length; i++) {
@@ -107,10 +93,7 @@ contract SupplyAdjustment is Initializable, Ownable, Pausable, ReentrancyGuard {
     /// @param asset Asset to receive from contract
     /// @param assetAmount Amount of asset to receive
     /// @dev Keeper must have approved KSKD_TOKEN to this contract
-    function executeAdjustment(
-        address asset,
-        uint256 assetAmount
-    ) external nonReentrant whenNotPaused {
+    function executeAdjustment(address asset, uint256 assetAmount) external nonReentrant whenNotPaused {
         if (asset == address(0)) revert ZeroAddress();
         if (assetAmount == 0) revert ZeroAmount();
 
@@ -119,11 +102,7 @@ contract SupplyAdjustment is Initializable, Ownable, Pausable, ReentrancyGuard {
 
         uint256 requiredKskd = getRequiredKskd(asset, assetAmount);
 
-        IERC20(address(KSKD_TOKEN)).safeTransferFrom(
-            msg.sender,
-            address(this),
-            requiredKskd
-        );
+        IERC20(address(KSKD_TOKEN)).safeTransferFrom(msg.sender, address(this), requiredKskd);
         KSKD_TOKEN.burn(requiredKskd);
 
         // 3. Send assets to keeper
@@ -134,27 +113,22 @@ contract SupplyAdjustment is Initializable, Ownable, Pausable, ReentrancyGuard {
 
     /// @notice Calculate KSKD required to receive given assets
     /// @dev Applies discount (slippageBps) as keeper incentive
-    function getRequiredKskd(
-        address asset,
-        uint256 assetAmount
-    ) public view returns (uint256) {
+    function getRequiredKskd(address asset, uint256 assetAmount) public view returns (uint256) {
         uint256 assetPrice = ORACLE.getAssetPrice(asset);
         uint256 kskdPrice = ORACLE.getAssetPrice(address(KSKD_TOKEN));
 
         IPoolAddressesProvider provider = ORACLE.ADDRESSES_PROVIDER();
         address sentinel = provider.getPriceOracleSentinel();
-        if (
-            sentinel != address(0) &&
-            !IPriceOracleSentinel(sentinel).isBorrowAllowed()
-        ) revert OracleSentinelCheckFailed();
+        if (sentinel != address(0) && !IPriceOracleSentinel(sentinel).isBorrowAllowed()) {
+            revert OracleSentinelCheckFailed();
+        }
 
         if (assetPrice == 0 || kskdPrice == 0) revert OraclePriceInvalid();
 
         uint8 assetDecimals = IERC20Metadata(asset).decimals();
 
         uint256 assetValueUsd = assetAmount * assetPrice;
-        uint256 fairKskd = (assetValueUsd * 1e18) /
-            (kskdPrice * (10 ** assetDecimals));
+        uint256 fairKskd = (assetValueUsd * 1e18) / (kskdPrice * (10 ** assetDecimals));
 
         uint256 requiredKskd = (fairKskd * (10000 - slippageBps)) / 10000;
 

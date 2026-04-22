@@ -13,8 +13,7 @@ import {EpochConfig} from "../config/kaskad/EpochConfig.sol";
 contract KSKDEmissionVault is Initializable, AccessControl, EpochConfig {
     using SafeERC20 for IERC20;
 
-    bytes32 public constant EMISSION_MANAGER_ROLE =
-        keccak256("EMISSION_MANAGER_ROLE");
+    bytes32 public constant EMISSION_MANAGER_ROLE = keccak256("EMISSION_MANAGER_ROLE");
 
     IERC20 public kskd;
     uint256 public tgeTimestamp;
@@ -29,26 +28,15 @@ contract KSKDEmissionVault is Initializable, AccessControl, EpochConfig {
     error InvalidEpoch();
     error NotInitialized();
 
-    event EmissionPulled(
-        uint256 indexed epoch,
-        address indexed to,
-        uint256 amount
-    );
-    event Initialized(
-        address indexed kskd,
-        uint256 emissionPool,
-        uint256 tgeTimestamp
-    );
+    event EmissionPulled(uint256 indexed epoch, address indexed to, uint256 amount);
+    event Initialized(address indexed kskd, uint256 emissionPool, uint256 tgeTimestamp);
 
     constructor(uint256 epochStartTimestamp) EpochConfig(epochStartTimestamp) {}
 
     /// @notice Initialize vault after KSKD tokens are minted to this address (one-time)
     /// @param kskd_ The KSKD token address
     /// @param emissionManager Address that can pull emissions
-    function initialize(
-        IERC20 kskd_,
-        address emissionManager
-    ) external initializer {
+    function initialize(IERC20 kskd_, address emissionManager) external initializer {
         if (address(kskd_) == address(0)) revert ZeroAddress();
         if (emissionManager == address(0)) revert ZeroAddress();
 
@@ -83,10 +71,7 @@ contract KSKDEmissionVault is Initializable, AccessControl, EpochConfig {
         return 0;
     }
 
-    function pullForEpoch(
-        uint256 epoch,
-        address to
-    ) external onlyRole(EMISSION_MANAGER_ROLE) returns (uint256 amount) {
+    function pullForEpoch(uint256 epoch, address to) external onlyRole(EMISSION_MANAGER_ROLE) returns (uint256 amount) {
         if (address(kskd) == address(0)) revert NotInitialized();
         if (to == address(0)) revert ZeroAddress();
 

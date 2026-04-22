@@ -23,14 +23,7 @@ contract KaskadStrategyTest is BaseTest {
     function setUp() public override {
         super.setUp();
         basket = new ERC20Mintable("Basket", "B", 18);
-        kskd = new KSKD(
-            "Kaskad",
-            "KSKD",
-            address(this),
-            address(0x2),
-            address(0x3),
-            address(0x4)
-        );
+        kskd = new KSKD("Kaskad", "KSKD", address(this), address(0x2), address(0x3), address(0x4));
         aToken = new MockScaledToken("aToken", "aT", 18);
         vToken = new MockScaledToken("vToken", "vT", 18);
         addReserve(address(token18), address(aToken), address(vToken), 1e8);
@@ -38,13 +31,7 @@ contract KaskadStrategyTest is BaseTest {
         vToken.mint(address(this), 500 ether);
         pool.setAccountData(user, 150 * 1e8, 80 * 1e8, 2000);
         mockGov = new MockGovernorStrategy();
-        strategy = new KaskadStrategy(
-            basket,
-            kskd,
-            provider,
-            timelock,
-            block.timestamp
-        );
+        strategy = new KaskadStrategy(basket, kskd, provider, timelock, block.timestamp);
         strategy.initialize(KaskadGovernor(address(mockGov)), address(0xBEEF));
     }
 
@@ -53,10 +40,7 @@ contract KaskadStrategyTest is BaseTest {
         strategy.applyDecision(DecisionParams.Decision.TVL_MIN_SUPPLY_USD, 120);
         assertEq(strategy.supplierDepositMinUsd(), 120 * 1e8);
         vm.prank(address(mockGov));
-        strategy.applyDecision(
-            DecisionParams.Decision.DAO_KASPA_CORE_SHARE_BPS,
-            600
-        );
+        strategy.applyDecision(DecisionParams.Decision.DAO_KASPA_CORE_SHARE_BPS, 600);
         assertEq(strategy.coreFundingShareBpsGov(), 600);
         vm.expectRevert(KaskadStrategy.StrategyDecisionNotSupported.selector);
         vm.prank(address(mockGov));
@@ -108,42 +92,15 @@ contract KaskadStrategyTest is BaseTest {
     function testApplyDecisionAllSupported() public {
         vm.startPrank(address(mockGov));
         strategy.applyDecision(DecisionParams.Decision.TVL_MIN_SUPPLY_USD, 100);
-        strategy.applyDecision(
-            DecisionParams.Decision.TVL_MIN_SUPPLY_UPTIME_BPS,
-            8500
-        );
-        strategy.applyDecision(
-            DecisionParams.Decision.BORROWER_MIN_LTV_BPS,
-            1800
-        );
-        strategy.applyDecision(
-            DecisionParams.Decision.BORROWER_MIN_UPTIME_BPS,
-            5200
-        );
-        strategy.applyDecision(
-            DecisionParams.Decision.EMISSION_SUPPLIERS_SHARE_BPS,
-            4500
-        );
-        strategy.applyDecision(
-            DecisionParams.Decision.UNDISTRIBUTED_TO_NEXT_EPOCH_BPS,
-            5000
-        );
-        strategy.applyDecision(
-            DecisionParams.Decision.DAO_TVL_INCENTIVES_SHARE_BPS,
-            6000
-        );
-        strategy.applyDecision(
-            DecisionParams.Decision.DAO_BURN_SHARE_BPS,
-            1700
-        );
-        strategy.applyDecision(
-            DecisionParams.Decision.DAO_KASPA_CORE_SHARE_BPS,
-            600
-        );
-        strategy.applyDecision(
-            DecisionParams.Decision.MILESTONE_TVL_VS_VESTED_SHARE_BPS,
-            5000
-        );
+        strategy.applyDecision(DecisionParams.Decision.TVL_MIN_SUPPLY_UPTIME_BPS, 8500);
+        strategy.applyDecision(DecisionParams.Decision.BORROWER_MIN_LTV_BPS, 1800);
+        strategy.applyDecision(DecisionParams.Decision.BORROWER_MIN_UPTIME_BPS, 5200);
+        strategy.applyDecision(DecisionParams.Decision.EMISSION_SUPPLIERS_SHARE_BPS, 4500);
+        strategy.applyDecision(DecisionParams.Decision.UNDISTRIBUTED_TO_NEXT_EPOCH_BPS, 5000);
+        strategy.applyDecision(DecisionParams.Decision.DAO_TVL_INCENTIVES_SHARE_BPS, 6000);
+        strategy.applyDecision(DecisionParams.Decision.DAO_BURN_SHARE_BPS, 1700);
+        strategy.applyDecision(DecisionParams.Decision.DAO_KASPA_CORE_SHARE_BPS, 600);
+        strategy.applyDecision(DecisionParams.Decision.MILESTONE_TVL_VS_VESTED_SHARE_BPS, 5000);
         vm.stopPrank();
         assertEq(strategy.supplierDepositMinUsd(), 100 * 1e8);
         assertEq(strategy.supplierUptimeThresholdBps(), 8500);
@@ -158,13 +115,7 @@ contract KaskadStrategyTest is BaseTest {
     }
 
     function testInitializeOnlyOnce() public {
-        KaskadStrategy fresh = new KaskadStrategy(
-            basket,
-            kskd,
-            provider,
-            timelock,
-            block.timestamp
-        );
+        KaskadStrategy fresh = new KaskadStrategy(basket, kskd, provider, timelock, block.timestamp);
         fresh.initialize(KaskadGovernor(address(mockGov)), address(0x99));
         // Second call should revert (Initializable)
         vm.expectRevert();

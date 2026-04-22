@@ -4,9 +4,7 @@ pragma solidity ^0.8.24;
 import {Test, console} from "forge-std/Test.sol";
 import {KaskadActivityTracker} from "../../src/dao/KaskadActivityTracker.sol";
 import {IKaskadStrategy} from "../../src/interfaces/IKaskadStrategy.sol";
-import {
-    IKaskadActivityTracker
-} from "../../src/interfaces/IKaskadActivityTracker.sol";
+import {IKaskadActivityTracker} from "../../src/interfaces/IKaskadActivityTracker.sol";
 import {KaskadRewardsController} from "../../src/KaskadRewardsController.sol";
 import {DecisionParams} from "../../src/utils/DecisionParams.sol";
 import {ERC20Mintable} from "../../src/mocks/ERC20Mintable.sol";
@@ -26,11 +24,7 @@ contract KaskadActivityTrackerTest is Test {
     function setUp() public {
         strategy = new MockStrategyEligibility();
         rewards = new MockRewardsForTracker();
-        tracker = new KaskadActivityTracker(
-            strategy,
-            KaskadRewardsController(address(rewards)),
-            block.timestamp
-        );
+        tracker = new KaskadActivityTracker(strategy, KaskadRewardsController(address(rewards)), block.timestamp);
         rewardToken = new ERC20Mintable("R", "R", 18);
         asset = new MockScaledBalanceToken();
 
@@ -57,11 +51,7 @@ contract KaskadActivityTrackerTest is Test {
         tracker.handleAction(address(asset), user, 1_000 ether, 100 ether);
 
         // Check epoch index snapshot was created
-        uint256 snapshotIndex = tracker.epochIndexSnapshot(
-            address(asset),
-            address(rewardToken),
-            0
-        );
+        uint256 snapshotIndex = tracker.epochIndexSnapshot(address(asset), address(rewardToken), 0);
         assertGt(snapshotIndex, 0, "Epoch 0 should have snapshot");
     }
 
@@ -87,11 +77,7 @@ contract KaskadActivityTrackerTest is Test {
         tracker.closeUserEpochs(assets, user);
 
         // Rewards should be accrued
-        uint256 accrued = rewards.accrued(
-            user,
-            address(asset),
-            address(rewardToken)
-        );
+        uint256 accrued = rewards.accrued(user, address(asset), address(rewardToken));
         assertGt(accrued, 0, "User should have accrued rewards");
     }
 
@@ -117,16 +103,8 @@ contract KaskadActivityTrackerTest is Test {
         tracker.closeUserEpochs(assets, user);
 
         // No accrued rewards (ineligible)
-        uint256 accrued_ = rewards.accrued(
-            user,
-            address(asset),
-            address(rewardToken)
-        );
-        assertEq(
-            accrued_,
-            0,
-            "Ineligible user should not have accrued rewards"
-        );
+        uint256 accrued_ = rewards.accrued(user, address(asset), address(rewardToken));
+        assertEq(accrued_, 0, "Ineligible user should not have accrued rewards");
 
         // Check undistributed was recorded (epoch 1 has the rewards,
         // epoch 0 has no rewards because userIndex was just initialized then)
@@ -158,11 +136,7 @@ contract KaskadActivityTrackerTest is Test {
         tracker.closeUserEpochs(assets, user);
 
         // Should have accrued rewards for multiple epochs
-        uint256 accrued_ = rewards.accrued(
-            user,
-            address(asset),
-            address(rewardToken)
-        );
+        uint256 accrued_ = rewards.accrued(user, address(asset), address(rewardToken));
         assertGt(accrued_, 0, "User should have accrued rewards across epochs");
     }
 
@@ -195,16 +169,8 @@ contract KaskadActivityTrackerTest is Test {
         tracker.handleAction(address(asset), user, 1_000 ether, 100 ether);
 
         // Epoch 0 snapshot shouldn't exist yet (we're still in epoch 0)
-        uint256 epoch0Snapshot = tracker.epochIndexSnapshot(
-            address(asset),
-            address(rewardToken),
-            0
-        );
-        assertEq(
-            epoch0Snapshot,
-            0,
-            "Epoch 0 snapshot shouldn't exist in epoch 0"
-        );
+        uint256 epoch0Snapshot = tracker.epochIndexSnapshot(address(asset), address(rewardToken), 0);
+        assertEq(epoch0Snapshot, 0, "Epoch 0 snapshot shouldn't exist in epoch 0");
 
         // Move to epoch 1
         vm.warp(block.timestamp + 31 days);
@@ -213,16 +179,8 @@ contract KaskadActivityTrackerTest is Test {
         tracker.handleAction(address(asset), user, 1_000 ether, 100 ether);
 
         // Now epoch 0 snapshot should exist
-        epoch0Snapshot = tracker.epochIndexSnapshot(
-            address(asset),
-            address(rewardToken),
-            0
-        );
-        assertGt(
-            epoch0Snapshot,
-            0,
-            "Epoch 0 snapshot should exist after crossing to epoch 1"
-        );
+        epoch0Snapshot = tracker.epochIndexSnapshot(address(asset), address(rewardToken), 0);
+        assertGt(epoch0Snapshot, 0, "Epoch 0 snapshot should exist after crossing to epoch 1");
     }
 
     function testUptimeThresholdCheck() public {
@@ -251,11 +209,7 @@ contract KaskadActivityTrackerTest is Test {
         // Epoch 0: User only had 50% uptime but index was initialized in that epoch,
         //          so no rewards delta for epoch 0
         // Epoch 1: 100% uptime (continued from before) = accrued
-        uint256 accrued_ = rewards.accrued(
-            user,
-            address(asset),
-            address(rewardToken)
-        );
+        uint256 accrued_ = rewards.accrued(user, address(asset), address(rewardToken));
 
         // Should have accrued for epoch 1
         assertGt(accrued_, 0, "Epoch 1 should have accrued (high uptime)");
@@ -285,12 +239,7 @@ contract KaskadActivityTrackerTest is Test {
         asset.setTotalSupply(100 ether);
 
         vm.prank(address(rewards));
-        tracker.handleAction(
-            address(asset),
-            userB,
-            oldSupply,
-            oldUserBBalance
-        );
+        tracker.handleAction(address(asset), userB, oldSupply, oldUserBBalance);
 
         vm.warp(block.timestamp + 16 days);
 
@@ -305,31 +254,13 @@ contract KaskadActivityTrackerTest is Test {
         tracker.closeUserEpochs(assets, user);
         tracker.closeUserEpochs(assets, userB);
 
-        uint256 accruedUser = rewards.accrued(
-            user,
-            address(asset),
-            address(rewardToken)
-        );
-        uint256 accruedUserB = rewards.accrued(
-            userB,
-            address(asset),
-            address(rewardToken)
-        );
+        uint256 accruedUser = rewards.accrued(user, address(asset), address(rewardToken));
+        uint256 accruedUserB = rewards.accrued(userB, address(asset), address(rewardToken));
 
+        assertEq(accruedUser, 100 ether, "user must receive the exact full-epoch TWAB reward");
+        assertEq(accruedUserB, 50 ether, "userB must receive the exact half-epoch TWAB reward");
         assertEq(
-            accruedUser,
-            100 ether,
-            "user must receive the exact full-epoch TWAB reward"
-        );
-        assertEq(
-            accruedUserB,
-            50 ether,
-            "userB must receive the exact half-epoch TWAB reward"
-        );
-        assertEq(
-            accruedUser + accruedUserB,
-            150 ether,
-            "historical callback values must conserve the exact epoch TWAB sum"
+            accruedUser + accruedUserB, 150 ether, "historical callback values must conserve the exact epoch TWAB sum"
         );
     }
 }
@@ -357,9 +288,7 @@ contract MockStrategyEligibility is IKaskadStrategy {
 
     function syncParticipation(address) external override {}
 
-    function userEpochState(
-        address user
-    )
+    function userEpochState(address user)
         external
         view
         override
@@ -370,17 +299,11 @@ contract MockStrategyEligibility is IKaskadStrategy {
         return (0, 0, 0, s, b, 0, s != 0, b != 0);
     }
 
-    function isEligibleSupplier(
-        address user,
-        uint256
-    ) external view override returns (bool) {
+    function isEligibleSupplier(address user, uint256) external view override returns (bool) {
         return supplierEligibleSinceMap[user] != 0;
     }
 
-    function isEligibleBorrower(
-        address user,
-        uint256
-    ) external view override returns (bool) {
+    function isEligibleBorrower(address user, uint256) external view override returns (bool) {
         return borrowerEligibleSinceMap[user] != 0;
     }
 
@@ -398,12 +321,7 @@ contract MockStrategyEligibility is IKaskadStrategy {
         return 0;
     }
 
-    function supplyAdjustmentShareBpsGov()
-        external
-        pure
-        override
-        returns (uint16)
-    {
+    function supplyAdjustmentShareBpsGov() external pure override returns (uint16) {
         return 0;
     }
 
@@ -415,12 +333,7 @@ contract MockStrategyEligibility is IKaskadStrategy {
         return 0;
     }
 
-    function undistributedToNextEpochBps()
-        external
-        pure
-        override
-        returns (uint16)
-    {
+    function undistributedToNextEpochBps() external pure override returns (uint16) {
         return 0;
     }
 
@@ -448,10 +361,8 @@ contract MockRewardsForTracker {
         uint256 value;
     }
 
-    mapping(address => mapping(address => mapping(address => Accrued)))
-        public data;
-    mapping(uint256 => mapping(address => uint256))
-        public undistributedPerEpoch;
+    mapping(address => mapping(address => mapping(address => Accrued))) public data;
+    mapping(uint256 => mapping(address => uint256)) public undistributedPerEpoch;
     mapping(address => address) public rewardByAsset;
     mapping(address => uint8) public decByAsset;
     mapping(address => uint256) public indexByAsset;
@@ -461,16 +372,11 @@ contract MockRewardsForTracker {
         decByAsset[asset_] = dec;
     }
 
-    function getAssetAvailableRewardsCount(
-        address
-    ) external pure returns (uint256) {
+    function getAssetAvailableRewardsCount(address) external pure returns (uint256) {
         return 1;
     }
 
-    function getAssetReward(
-        address asset_,
-        uint256
-    ) external view returns (address) {
+    function getAssetReward(address asset_, uint256) external view returns (address) {
         return rewardByAsset[asset_];
     }
 
@@ -478,17 +384,11 @@ contract MockRewardsForTracker {
         return decByAsset[asset_];
     }
 
-    function getRewardIndex(
-        address asset_,
-        address
-    ) external view returns (uint256) {
+    function getRewardIndex(address asset_, address) external view returns (uint256) {
         return indexByAsset[asset_];
     }
 
-    function getCurrentRewardIndex(
-        address asset_,
-        address
-    ) external view returns (uint256) {
+    function getCurrentRewardIndex(address asset_, address) external view returns (uint256) {
         return indexByAsset[asset_];
     }
 
@@ -497,40 +397,27 @@ contract MockRewardsForTracker {
         address,
         uint256,
         uint256 /* epochEndTimestamp */
-    ) external returns (uint256) {
+    )
+        external
+        returns (uint256)
+    {
         indexByAsset[asset_] += 1e18;
         return indexByAsset[asset_];
     }
 
-    function recordAccruedReward(
-        address user,
-        address asset_,
-        address reward,
-        uint256 amount
-    ) external {
+    function recordAccruedReward(address user, address asset_, address reward, uint256 amount) external {
         data[user][asset_][reward].value += amount;
     }
 
-    function recordUndistributed(
-        uint256 epoch,
-        address reward,
-        uint256 amount
-    ) external {
+    function recordUndistributed(uint256 epoch, address reward, uint256 amount) external {
         undistributedPerEpoch[epoch][reward] += amount;
     }
 
-    function accrued(
-        address user,
-        address asset_,
-        address reward
-    ) external view returns (uint256) {
+    function accrued(address user, address asset_, address reward) external view returns (uint256) {
         return data[user][asset_][reward].value;
     }
 
-    function undistributed(
-        uint256 epoch,
-        address reward
-    ) external view returns (uint256) {
+    function undistributed(uint256 epoch, address reward) external view returns (uint256) {
         return undistributedPerEpoch[epoch][reward];
     }
 }

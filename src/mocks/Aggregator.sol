@@ -5,7 +5,7 @@ import {IAggregator} from "./IAggregator.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 
 contract Aggregator is IAggregator, Ownable {
-    event PriceUpdate(uint indexed current, uint128 updatedAt);
+    event PriceUpdate(uint256 indexed current, uint128 updatedAt);
 
     Round internal _round;
 
@@ -18,9 +18,9 @@ contract Aggregator is IAggregator, Ownable {
         uint80 roundId;
     }
 
-    constructor(uint _initialAnswer) Ownable(msg.sender) {
+    constructor(uint256 _initialAnswer) Ownable(msg.sender) {
         _round = Round({
-            answer: int(_initialAnswer),
+            answer: int256(_initialAnswer),
             decimal: 8,
             description: "",
             startedAt: block.timestamp,
@@ -31,8 +31,8 @@ contract Aggregator is IAggregator, Ownable {
         emit PriceUpdate(_initialAnswer, uint128(block.timestamp));
     }
 
-    function setLatestAnswer(uint _answer) external onlyOwner {
-        _round.answer = int(_answer);
+    function setLatestAnswer(uint256 _answer) external onlyOwner {
+        _round.answer = int256(_answer);
         _round.updatedAt = block.timestamp;
         _round.roundId = uint80(block.number);
         emit PriceUpdate(_answer, uint128(block.timestamp));
@@ -50,46 +50,20 @@ contract Aggregator is IAggregator, Ownable {
         return _round.answer;
     }
 
-    function getRoundData(
-        uint80 _roundId
-    )
+    function getRoundData(uint80 _roundId)
         external
         view
-        returns (
-            uint80 roundId,
-            int256 answer,
-            uint256 startedAt,
-            uint256 updatedAt,
-            uint80 answeredInRound
-        )
+        returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound)
     {
-        return (
-            _roundId,
-            _round.answer,
-            _round.startedAt,
-            _round.updatedAt,
-            _roundId
-        );
+        return (_roundId, _round.answer, _round.startedAt, _round.updatedAt, _roundId);
     }
 
     function latestRoundData()
         external
         view
-        returns (
-            uint80 roundId,
-            int256 answer,
-            uint256 startedAt,
-            uint256 updatedAt,
-            uint80 answeredInRound
-        )
+        returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound)
     {
-        return (
-            _round.roundId,
-            _round.answer,
-            _round.startedAt,
-            _round.updatedAt,
-            _round.roundId
-        );
+        return (_round.roundId, _round.answer, _round.startedAt, _round.updatedAt, _round.roundId);
     }
 
     function latestTimestamp() external view returns (uint256) {

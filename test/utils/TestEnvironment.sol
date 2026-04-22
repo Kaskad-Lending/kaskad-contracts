@@ -72,7 +72,7 @@ abstract contract TestEnvironment is Test, Environment {
         return IPool(poolProxy);
     }
 
-    /// @notice Get oracle interface  
+    /// @notice Get oracle interface
     function oracle() internal view returns (IAaveOracle) {
         return IAaveOracle(aaveOracle);
     }

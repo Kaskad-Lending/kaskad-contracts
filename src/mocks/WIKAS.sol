@@ -9,7 +9,7 @@ contract WIKAS is WETH9 {
         name = "WIKAS";
         symbol = "WIKAS";
     }
-    
+
     /// @notice Mint tokens for testing (not in original WETH9)
     function mint(address to, uint256 amount) external {
         balanceOf[to] += amount;

@@ -17,10 +17,7 @@ abstract contract EpochConfig {
     constructor(uint256 startTimestamp) {
         // startTimestamp can be in the past (already started) or slightly in the future
         // But not too far in the future to prevent misconfiguration
-        if (
-            startTimestamp > block.timestamp &&
-            startTimestamp - block.timestamp > MAX_DEPLOYMENT_BUFFER
-        ) {
+        if (startTimestamp > block.timestamp && startTimestamp - block.timestamp > MAX_DEPLOYMENT_BUFFER) {
             revert EpochStartTooFarInFuture();
         }
         START_TIMESTAMP = startTimestamp;

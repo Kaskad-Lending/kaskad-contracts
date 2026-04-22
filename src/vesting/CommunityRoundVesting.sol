@@ -24,25 +24,25 @@ contract CommunityRoundVesting is Initializable, ReentrancyGuard, AccessControl 
 
     enum Round {
         ROUND_1, // 10% TGE, 6-month cliff, 18-month linear
-        ROUND_2  // 20% TGE, 3-month cliff, 12-month linear
+        ROUND_2 // 20% TGE, 3-month cliff, 12-month linear
     }
 
     struct VestingSchedule {
         Round round;
-        uint256 totalAmount;      // Total KSKD allocated
-        uint256 claimedAmount;    // Already claimed
-        uint256 milestoneBonus;   // Accumulated milestone rewards
+        uint256 totalAmount; // Total KSKD allocated
+        uint256 claimedAmount; // Already claimed
+        uint256 milestoneBonus; // Accumulated milestone rewards
         uint256 milestoneClaimed; // Milestone rewards already claimed
     }
 
     // Round parameters
-    uint16 public constant ROUND_1_TGE_BPS = 1000;        // 10%
-    uint256 public constant ROUND_1_CLIFF = 180 days;     // 6 months
-    uint256 public constant ROUND_1_VESTING = 540 days;   // 18 months
+    uint16 public constant ROUND_1_TGE_BPS = 1000; // 10%
+    uint256 public constant ROUND_1_CLIFF = 180 days; // 6 months
+    uint256 public constant ROUND_1_VESTING = 540 days; // 18 months
 
-    uint16 public constant ROUND_2_TGE_BPS = 2000;        // 20%
-    uint256 public constant ROUND_2_CLIFF = 90 days;      // 3 months
-    uint256 public constant ROUND_2_VESTING = 360 days;   // 12 months
+    uint16 public constant ROUND_2_TGE_BPS = 2000; // 20%
+    uint256 public constant ROUND_2_CLIFF = 90 days; // 3 months
+    uint256 public constant ROUND_2_VESTING = 360 days; // 12 months
 
     // State
     mapping(address => VestingSchedule) public schedules;
@@ -65,10 +65,10 @@ contract CommunityRoundVesting is Initializable, ReentrancyGuard, AccessControl 
 
     constructor(IERC20 kskd_, address admin) {
         if (address(kskd_) == address(0) || admin == address(0)) revert ZeroAddress();
-        
+
         kskd = kskd_;
         tgeTimestamp = block.timestamp;
-        
+
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
         _grantRole(ADMIN_ROLE, admin);
     }
@@ -85,21 +85,13 @@ contract CommunityRoundVesting is Initializable, ReentrancyGuard, AccessControl 
     /// @param beneficiary Address receiving the vesting
     /// @param round Which community round (affects vesting terms)
     /// @param amount Total KSKD amount to vest
-    function createVesting(
-        address beneficiary,
-        Round round,
-        uint256 amount
-    ) external onlyRole(ADMIN_ROLE) {
+    function createVesting(address beneficiary, Round round, uint256 amount) external onlyRole(ADMIN_ROLE) {
         if (beneficiary == address(0)) revert ZeroAddress();
         if (amount == 0) revert ZeroAmount();
         if (schedules[beneficiary].totalAmount > 0) revert VestingAlreadyExists();
 
         schedules[beneficiary] = VestingSchedule({
-            round: round,
-            totalAmount: amount,
-            claimedAmount: 0,
-            milestoneBonus: 0,
-            milestoneClaimed: 0
+            round: round, totalAmount: amount, claimedAmount: 0, milestoneBonus: 0, milestoneClaimed: 0
         });
 
         vestingHolders.push(beneficiary);
@@ -109,16 +101,11 @@ contract CommunityRoundVesting is Initializable, ReentrancyGuard, AccessControl 
     }
 
     /// @notice Batch create vesting schedules
-    function createVestingBatch(
-        address[] calldata beneficiaries,
-        Round[] calldata rounds,
-        uint256[] calldata amounts
-    ) external onlyRole(ADMIN_ROLE) {
-        require(
-            beneficiaries.length == rounds.length && 
-            rounds.length == amounts.length,
-            "Length mismatch"
-        );
+    function createVestingBatch(address[] calldata beneficiaries, Round[] calldata rounds, uint256[] calldata amounts)
+        external
+        onlyRole(ADMIN_ROLE)
+    {
+        require(beneficiaries.length == rounds.length && rounds.length == amounts.length, "Length mismatch");
 
         for (uint256 i = 0; i < beneficiaries.length; i++) {
             address beneficiary = beneficiaries[i];
@@ -127,11 +114,7 @@ contract CommunityRoundVesting is Initializable, ReentrancyGuard, AccessControl 
             if (schedules[beneficiary].totalAmount > 0) revert VestingAlreadyExists();
 
             schedules[beneficiary] = VestingSchedule({
-                round: rounds[i],
-                totalAmount: amounts[i],
-                claimedAmount: 0,
-                milestoneBonus: 0,
-                milestoneClaimed: 0
+                round: rounds[i], totalAmount: amounts[i], claimedAmount: 0, milestoneBonus: 0, milestoneClaimed: 0
             });
 
             vestingHolders.push(beneficiary);
@@ -140,7 +123,6 @@ contract CommunityRoundVesting is Initializable, ReentrancyGuard, AccessControl 
             emit VestingCreated(beneficiary, rounds[i], amounts[i]);
         }
     }
-
 
     // ============ Milestone Distribution ============
 
@@ -157,7 +139,7 @@ contract CommunityRoundVesting is Initializable, ReentrancyGuard, AccessControl 
         for (uint256 i = 0; i < holdersCount; i++) {
             address holder = vestingHolders[i];
             VestingSchedule storage schedule = schedules[holder];
-            
+
             // Pro-rata share based on vesting amount
             uint256 share = (amount * schedule.totalAmount) / totalVestingAmount;
             schedule.milestoneBonus += share;
@@ -256,7 +238,11 @@ contract CommunityRoundVesting is Initializable, ReentrancyGuard, AccessControl 
         return tgeAmount + vestedFromLinear;
     }
 
-    function _getRoundParams(Round round) internal pure returns (uint16 tgeBps, uint256 cliff, uint256 vestingDuration) {
+    function _getRoundParams(Round round)
+        internal
+        pure
+        returns (uint16 tgeBps, uint256 cliff, uint256 vestingDuration)
+    {
         if (round == Round.ROUND_1) {
             return (ROUND_1_TGE_BPS, ROUND_1_CLIFF, ROUND_1_VESTING);
         } else {
@@ -281,22 +267,26 @@ contract CommunityRoundVesting is Initializable, ReentrancyGuard, AccessControl 
     function getClaimableTotal(address beneficiary) external view returns (uint256) {
         VestingSchedule storage schedule = schedules[beneficiary];
         if (schedule.totalAmount == 0) return 0;
-        
+
         uint256 vestedClaimable = _vestedAmount(beneficiary) - schedule.claimedAmount;
         uint256 milestoneClaimable = schedule.milestoneBonus - schedule.milestoneClaimed;
-        
+
         return vestedClaimable + milestoneClaimable;
     }
 
     /// @notice Get vesting schedule details
-    function getSchedule(address beneficiary) external view returns (
-        Round round,
-        uint256 totalAmount,
-        uint256 vestedAmount,
-        uint256 claimedAmount,
-        uint256 milestoneBonus,
-        uint256 milestoneClaimed
-    ) {
+    function getSchedule(address beneficiary)
+        external
+        view
+        returns (
+            Round round,
+            uint256 totalAmount,
+            uint256 vestedAmount,
+            uint256 claimedAmount,
+            uint256 milestoneBonus,
+            uint256 milestoneClaimed
+        )
+    {
         VestingSchedule storage schedule = schedules[beneficiary];
         return (
             schedule.round,

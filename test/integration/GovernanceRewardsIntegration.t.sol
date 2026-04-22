@@ -2,18 +2,14 @@
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
-import {
-    RewardsDataTypes
-} from "../../lib/aave-v3-origin/src/contracts/rewards/libraries/RewardsDataTypes.sol";
+import {RewardsDataTypes} from "../../lib/aave-v3-origin/src/contracts/rewards/libraries/RewardsDataTypes.sol";
 import {
     ITransferStrategyBase
 } from "../../lib/aave-v3-origin/src/contracts/rewards/interfaces/ITransferStrategyBase.sol";
 import {
     AggregatorInterface
 } from "../../lib/aave-v3-origin/src/contracts/dependencies/chainlink/AggregatorInterface.sol";
-import {
-    IPoolAddressesProvider
-} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
+import {IPoolAddressesProvider} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {KSKD} from "../../src/KSKD.sol";
 import {KaskadGovernor} from "../../src/dao/KaskadGovernor.sol";
@@ -34,26 +30,13 @@ contract StrategyWithCustomWeight is KaskadStrategy {
         IPoolAddressesProvider provider_,
         address admin_,
         uint256 epochStartTimestamp
-    )
-        KaskadStrategy(
-            basketToken_,
-            kskd_,
-            provider_,
-            admin_,
-            epochStartTimestamp
-        )
-    {}
+    ) KaskadStrategy(basketToken_, kskd_, provider_, admin_, epochStartTimestamp) {}
 
-    function setVotingWeightFor(
-        address account,
-        uint256 weight
-    ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+    function setVotingWeightFor(address account, uint256 weight) external onlyRole(DEFAULT_ADMIN_ROLE) {
         customWeight[account] = weight;
     }
 
-    function votingWeight(
-        address account
-    ) external view override returns (uint256) {
+    function votingWeight(address account) external view override returns (uint256) {
         return customWeight[account];
     }
 }
@@ -89,30 +72,12 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
         aToken.mint(user2, 50 ether);
         aToken.mint(address(0xdead), 850 ether);
 
-        kskd = new KSKD(
-            "Kaskad",
-            "KSKD",
-            address(this),
-            address(this),
-            address(this),
-            address(this)
-        );
-        strategy = new StrategyWithCustomWeight(
-            token18,
-            kskd,
-            provider,
-            address(this),
-            block.timestamp
-        );
+        kskd = new KSKD("Kaskad", "KSKD", address(this), address(this), address(this), address(this));
+        strategy = new StrategyWithCustomWeight(token18, kskd, provider, address(this), block.timestamp);
         governor = new KaskadGovernor(strategy, address(this), block.timestamp);
 
         rewards = new KaskadRewardsController(
-            address(this),
-            address(oracle),
-            address(strategy),
-            address(kskd),
-            block.timestamp,
-            address(this)
+            address(this), address(oracle), address(strategy), address(kskd), block.timestamp, address(this)
         );
 
         strategy.initialize(governor, address(0xBEEF));
@@ -125,8 +90,7 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
     }
 
     function _configureRewards() internal {
-        RewardsDataTypes.RewardsConfigInput[]
-            memory config = new RewardsDataTypes.RewardsConfigInput[](1);
+        RewardsDataTypes.RewardsConfigInput[] memory config = new RewardsDataTypes.RewardsConfigInput[](1);
         config[0] = RewardsDataTypes.RewardsConfigInput({
             emissionPerSecond: uint88(1e18),
             totalSupply: 1e18,
@@ -157,13 +121,7 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
         uint16[10] memory results = governor.finalizeEpoch(0);
 
         assertEq(results[0], 106);
-        assertEq(
-            governor.epochDecision(
-                0,
-                DecisionParams.Decision.TVL_MIN_SUPPLY_USD
-            ),
-            106
-        );
+        assertEq(governor.epochDecision(0, DecisionParams.Decision.TVL_MIN_SUPPLY_USD), 106);
         assertEq(strategy.supplierDepositMinUsd(), uint256(106) * 1e8);
     }
 
@@ -199,16 +157,7 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
         vm.prank(address(tracker));
         strategy.syncParticipation(user1);
 
-        (
-            uint256 epochId,
-            ,
-            ,
-            uint64 supplierEligibleSince,
-            ,
-            ,
-            bool supplierEligible,
-
-        ) = strategy.userEpochState(user1);
+        (uint256 epochId,,, uint64 supplierEligibleSince,,, bool supplierEligible,) = strategy.userEpochState(user1);
         assertEq(epochId, 2);
         assertTrue(supplierEligible);
         // With new timestamp-based eligibility, check eligibleSince is set
@@ -252,17 +201,9 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
         kskd.transfer(address(rewards), 1_000_000 ether);
 
         vm.prank(user1);
-        uint256 claimed1 = rewards.claimRewardsToSelf(
-            assets,
-            type(uint256).max,
-            address(kskd)
-        );
+        uint256 claimed1 = rewards.claimRewardsToSelf(assets, type(uint256).max, address(kskd));
         vm.prank(user2);
-        uint256 claimed2 = rewards.claimRewardsToSelf(
-            assets,
-            type(uint256).max,
-            address(kskd)
-        );
+        uint256 claimed2 = rewards.claimRewardsToSelf(assets, type(uint256).max, address(kskd));
 
         assertGt(claimed1, 0);
         assertEq(claimed2, 0);

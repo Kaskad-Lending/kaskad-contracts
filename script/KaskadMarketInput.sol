@@ -8,9 +8,7 @@ contract KaskadMarketInput is MarketInput, Environment {
 
     function run() public virtual {}
 
-    function _getMarketInput(
-        address deployer
-    )
+    function _getMarketInput(address deployer)
         internal
         virtual
         override
@@ -25,14 +23,10 @@ contract KaskadMarketInput is MarketInput, Environment {
         roles.emergencyAdmin = deployer;
         roles.poolAdmin = deployer;
 
-        config.networkBaseTokenPriceInUsdProxyAggregator = getTokenConfig(
-            env.baseTokenAggregator
-        ).priceFeed;
+        config.networkBaseTokenPriceInUsdProxyAggregator = getTokenConfig(env.baseTokenAggregator).priceFeed;
 
-        config
-            .marketReferenceCurrencyPriceInUsdProxyAggregator = getTokenConfig(
-            env.referenceCurrencyAggregator
-        ).priceFeed;
+        config.marketReferenceCurrencyPriceInUsdProxyAggregator =
+        getTokenConfig(env.referenceCurrencyAggregator).priceFeed;
 
         config.marketId = "Kaskad Lending";
         config.oracleDecimals = 8;

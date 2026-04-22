@@ -10,10 +10,7 @@ contract SetupPriceFeeds is Environment {
         uint256 deployerKey = vm.envUint("DEPLOYER_KEY");
         bool verbose = vm.envOr("VERBOSE", false);
 
-        console.log(
-            "[Kaskad] SetupPriceFeeds starting (chainId=%s)",
-            block.chainid
-        );
+        console.log("[Kaskad] SetupPriceFeeds starting (chainId=%s)", block.chainid);
         address priceOracleAddress = getPriceOracle();
         require(priceOracleAddress != address(0), "Price oracle not deployed");
 
@@ -34,9 +31,7 @@ contract SetupPriceFeeds is Environment {
 
             priceOracle.setPrice(tokenConfig.tokenAddress, 0);
 
-            address aggregatorAddress = address(
-                priceOracle.aggregators(tokenConfig.tokenAddress)
-            );
+            address aggregatorAddress = address(priceOracle.aggregators(tokenConfig.tokenAddress));
             aggregatorAddresses[i] = aggregatorAddress;
 
             if (verbose) {

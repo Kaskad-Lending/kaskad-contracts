@@ -1,47 +1,27 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {
-    RewardsDistributor
-} from "@aave-v3-origin/src/contracts/rewards/RewardsDistributor.sol";
-import {
-    IRewardsController
-} from "@aave-v3-origin/src/contracts/rewards/interfaces/IRewardsController.sol";
-import {
-    RewardsDataTypes
-} from "@aave-v3-origin/src/contracts/rewards/libraries/RewardsDataTypes.sol";
-import {
-    IAaveOracle
-} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
-import {
-    IScaledBalanceToken
-} from "@aave-v3-origin/src/contracts/interfaces/IScaledBalanceToken.sol";
+import {RewardsDistributor} from "@aave-v3-origin/src/contracts/rewards/RewardsDistributor.sol";
+import {IRewardsController} from "@aave-v3-origin/src/contracts/rewards/interfaces/IRewardsController.sol";
+import {RewardsDataTypes} from "@aave-v3-origin/src/contracts/rewards/libraries/RewardsDataTypes.sol";
+import {IAaveOracle} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
+import {IScaledBalanceToken} from "@aave-v3-origin/src/contracts/interfaces/IScaledBalanceToken.sol";
 import {IKaskadActivityTracker} from "./interfaces/IKaskadActivityTracker.sol";
 import {IKaskadStrategy} from "./interfaces/IKaskadStrategy.sol";
 import {IEmissionManager} from "./interfaces/IEmissionManager.sol";
 import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {
-    SafeERC20
-} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import {
-    ReentrancyGuard
-} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
-import {
-    Initializable
-} from "@openzeppelin/contracts/proxy/utils/Initializable.sol";
+import {Initializable} from "@openzeppelin/contracts/proxy/utils/Initializable.sol";
 import {EpochConfig} from "./config/kaskad/EpochConfig.sol";
 
 interface IBurnable {
     function burn(uint256 amount) external;
 }
-import {
-    ITransferStrategyBase
-} from "@aave-v3-origin/src/contracts/rewards/interfaces/ITransferStrategyBase.sol";
-import {
-    AggregatorInterface
-} from "@aave-v3-origin/src/contracts/dependencies/chainlink/AggregatorInterface.sol";
+import {ITransferStrategyBase} from "@aave-v3-origin/src/contracts/rewards/interfaces/ITransferStrategyBase.sol";
+import {AggregatorInterface} from "@aave-v3-origin/src/contracts/dependencies/chainlink/AggregatorInterface.sol";
 import {Errors} from "./utils/Errors.sol";
 
 contract KaskadRewardsController is
@@ -63,27 +43,16 @@ contract KaskadRewardsController is
     IKaskadActivityTracker public activityTracker;
 
     // epoch => reward => undistributed amount
-    mapping(uint256 => mapping(address => uint256))
-        public undistributedPerEpoch;
+    mapping(uint256 => mapping(address => uint256)) public undistributedPerEpoch;
 
     // FIX #35: Delta-based recycling — tracks how much has been processed (replaces bool epochRecycled)
-    mapping(uint256 => mapping(address => uint256))
-        public recycledAmountPerEpoch;
+    mapping(uint256 => mapping(address => uint256)) public recycledAmountPerEpoch;
 
     // epoch => reward => recycled amount (from previous epoch's undistributed)
     mapping(uint256 => mapping(address => uint256)) public recycledForEpoch;
 
-    event UndistributedAccumulated(
-        uint256 indexed epoch,
-        address indexed reward,
-        uint256 amount
-    );
-    event UndistributedRecycled(
-        uint256 indexed epoch,
-        address indexed reward,
-        uint256 toNextEpoch,
-        uint256 toBurn
-    );
+    event UndistributedAccumulated(uint256 indexed epoch, address indexed reward, uint256 amount);
+    event UndistributedRecycled(uint256 indexed epoch, address indexed reward, uint256 toNextEpoch, uint256 toBurn);
 
     error EpochNotFinished();
     error NothingToRecycle();
@@ -202,22 +171,14 @@ contract KaskadRewardsController is
 
         if (rollover == 0) return;
 
-        IEmissionManager(EMISSION_MANAGER).updateEmissionWithRollover(
-            currentEpoch,
-            rollover
-        );
+        IEmissionManager(EMISSION_MANAGER).updateEmissionWithRollover(currentEpoch, rollover);
     }
 
-    function getAssetAvailableRewardsCount(
-        address asset
-    ) external view returns (uint256) {
+    function getAssetAvailableRewardsCount(address asset) external view returns (uint256) {
         return _assets[asset].availableRewardsCount;
     }
 
-    function getAssetReward(
-        address asset,
-        uint256 index
-    ) external view returns (address) {
+    function getAssetReward(address asset, uint256 index) external view returns (address) {
         if (index >= _assets[asset].availableRewardsCount) {
             return address(0);
         }
@@ -228,10 +189,7 @@ contract KaskadRewardsController is
     /// @param asset The asset address (aToken or debtToken)
     /// @param reward The reward token address
     /// @return The stored global reward index
-    function getRewardIndex(
-        address asset,
-        address reward
-    ) external view returns (uint256) {
+    function getRewardIndex(address asset, address reward) external view returns (uint256) {
         return _assets[asset].rewards[reward].index;
     }
 
@@ -241,20 +199,11 @@ contract KaskadRewardsController is
     ///      this function is only used to set the starting userIndex for NEW users,
     ///      not to compute reward amounts. TWAB-based reward calculations in
     ///      _processEpochsForReward remain unchanged.
-    function getCurrentRewardIndex(
-        address asset,
-        address reward
-    ) external view returns (uint256) {
-        RewardsDataTypes.RewardData storage rewardData = _assets[asset].rewards[
-            reward
-        ];
+    function getCurrentRewardIndex(address asset, address reward) external view returns (uint256) {
+        RewardsDataTypes.RewardData storage rewardData = _assets[asset].rewards[reward];
         uint256 totalSupply = IScaledBalanceToken(asset).scaledTotalSupply();
         uint256 assetUnit = 10 ** _assets[asset].decimals;
-        (, uint256 freshIndex) = _getAssetIndex(
-            rewardData,
-            totalSupply,
-            assetUnit
-        );
+        (, uint256 freshIndex) = _getAssetIndex(rewardData, totalSupply, assetUnit);
         return freshIndex;
     }
 
@@ -273,16 +222,10 @@ contract KaskadRewardsController is
     /// @param user The user address
     /// @return rewardsList Array of reward token addresses
     /// @return claimableAmounts Array of claimable amounts (only accrued)
-    function getClaimableRewards(
-        address[] calldata assets,
-        address user
-    )
+    function getClaimableRewards(address[] calldata assets, address user)
         external
         view
-        returns (
-            address[] memory rewardsList,
-            uint256[] memory claimableAmounts
-        )
+        returns (address[] memory rewardsList, uint256[] memory claimableAmounts)
     {
         uint256 rewardsListLength = _rewardsList.length;
         rewardsList = new address[](rewardsListLength);
@@ -294,10 +237,7 @@ contract KaskadRewardsController is
                 if (rewardsList[r] == address(0)) {
                     rewardsList[r] = _rewardsList[r];
                 }
-                claimableAmounts[r] += _assets[asset]
-                    .rewards[rewardsList[r]]
-                    .usersData[user]
-                    .accrued;
+                claimableAmounts[r] += _assets[asset].rewards[rewardsList[r]].usersData[user].accrued;
             }
         }
         return (rewardsList, claimableAmounts);
@@ -308,34 +248,27 @@ contract KaskadRewardsController is
     /// @param user The user address
     /// @param reward The reward token address
     /// @return Total claimable amount (only accrued)
-    function getClaimableReward(
-        address[] calldata assets,
-        address user,
-        address reward
-    ) external view returns (uint256) {
+    function getClaimableReward(address[] calldata assets, address user, address reward)
+        external
+        view
+        returns (uint256)
+    {
         uint256 totalAccrued;
         for (uint256 i = 0; i < assets.length; i++) {
-            totalAccrued += _assets[assets[i]]
-                .rewards[reward]
-                .usersData[user]
-                .accrued;
+            totalAccrued += _assets[assets[i]].rewards[reward].usersData[user].accrued;
         }
         return totalAccrued;
     }
 
-    function recordAccruedReward(
-        address user,
-        address asset,
-        address reward,
-        uint256 amount
-    ) external onlyActivityTracker {
+    function recordAccruedReward(address user, address asset, address reward, uint256 amount)
+        external
+        onlyActivityTracker
+    {
         if (amount == 0) {
             return;
         }
 
-        RewardsDataTypes.RewardData storage rewardData = _assets[asset].rewards[
-            reward
-        ];
+        RewardsDataTypes.RewardData storage rewardData = _assets[asset].rewards[reward];
 
         uint256 oldAccrued = rewardData.usersData[user].accrued;
         uint256 newAccrued = oldAccrued + amount;
@@ -344,11 +277,7 @@ contract KaskadRewardsController is
     }
 
     /// @notice Record undistributed rewards for an epoch (called by ActivityTracker)
-    function recordUndistributed(
-        uint256 epoch,
-        address reward,
-        uint256 amount
-    ) external onlyActivityTracker {
+    function recordUndistributed(uint256 epoch, address reward, uint256 amount) external onlyActivityTracker {
         if (amount == 0) return;
         undistributedPerEpoch[epoch][reward] += amount;
         emit UndistributedAccumulated(epoch, reward, amount);
@@ -360,10 +289,7 @@ contract KaskadRewardsController is
     /// @dev Permissionless - anyone can call after epoch ends
     ///      Split: UNDISTRIBUTED_TO_NEXT_EPOCH_BPS to next epoch, rest to burn
     /// @notice FIX #35: Delta-based manual recycling — permissionless, handles late undistributed
-    function recycleUndistributed(
-        uint256 epoch,
-        address reward
-    ) external nonReentrant {
+    function recycleUndistributed(uint256 epoch, address reward) external nonReentrant {
         if (epoch >= current()) revert EpochNotFinished();
 
         uint256 undistributed = undistributedPerEpoch[epoch][reward];
@@ -389,18 +315,12 @@ contract KaskadRewardsController is
     }
 
     /// @notice Get recycled amount for an epoch and reward
-    function getRecycledForEpoch(
-        uint256 epoch,
-        address reward
-    ) external view returns (uint256) {
+    function getRecycledForEpoch(uint256 epoch, address reward) external view returns (uint256) {
         return recycledForEpoch[epoch][reward];
     }
 
     /// @notice Get undistributed amount for an epoch and reward
-    function getUndistributed(
-        uint256 epoch,
-        address reward
-    ) external view returns (uint256) {
+    function getUndistributed(uint256 epoch, address reward) external view returns (uint256) {
         return undistributedPerEpoch[epoch][reward];
     }
 
@@ -409,15 +329,12 @@ contract KaskadRewardsController is
     ///        If non-zero and block.timestamp > epochEndTimestamp, computes index
     ///        only up to epochEndTimestamp and clamps lastUpdateTimestamp there.
     ///        Pass 0 for standard (unclamped) behavior.
-    function updateRewardIndexForTracker(
-        address asset,
-        address reward,
-        uint256 totalSupply,
-        uint256 epochEndTimestamp
-    ) external onlyActivityTracker returns (uint256) {
-        RewardsDataTypes.RewardData storage rewardData = _assets[asset].rewards[
-            reward
-        ];
+    function updateRewardIndexForTracker(address asset, address reward, uint256 totalSupply, uint256 epochEndTimestamp)
+        external
+        onlyActivityTracker
+        returns (uint256)
+    {
+        RewardsDataTypes.RewardData storage rewardData = _assets[asset].rewards[reward];
 
         uint256 assetUnit = 10 ** _assets[asset].decimals;
 
@@ -427,16 +344,8 @@ contract KaskadRewardsController is
         // Note: we use strict > for oldLastUpdate check. When oldLastUpdate == epochEndTimestamp,
         // the clamped path is a safe no-op (timeDelta=0). Using >= would let the standard path
         // advance lastUpdateTimestamp to block.timestamp on a duplicate snapshot call.
-        if (
-            epochEndTimestamp == 0 ||
-            oldLastUpdate > epochEndTimestamp ||
-            block.timestamp <= epochEndTimestamp
-        ) {
-            (uint256 newIndex, ) = _updateRewardData(
-                rewardData,
-                totalSupply,
-                assetUnit
-            );
+        if (epochEndTimestamp == 0 || oldLastUpdate > epochEndTimestamp || block.timestamp <= epochEndTimestamp) {
+            (uint256 newIndex,) = _updateRewardData(rewardData, totalSupply, assetUnit);
             return newIndex;
         }
 
@@ -446,15 +355,9 @@ contract KaskadRewardsController is
         uint256 distributionEnd = rewardData.distributionEnd;
 
         // Clamp to min(epochEndTimestamp, distributionEnd)
-        uint256 clampedTs = epochEndTimestamp > distributionEnd
-            ? distributionEnd
-            : epochEndTimestamp;
+        uint256 clampedTs = epochEndTimestamp > distributionEnd ? distributionEnd : epochEndTimestamp;
 
-        if (
-            clampedTs > oldLastUpdate &&
-            totalSupply > 0 &&
-            emissionPerSecond > 0
-        ) {
+        if (clampedTs > oldLastUpdate && totalSupply > 0 && emissionPerSecond > 0) {
             uint256 timeDelta = clampedTs - oldLastUpdate;
             uint256 firstTerm = emissionPerSecond * timeDelta * assetUnit;
             assembly {
@@ -473,45 +376,34 @@ contract KaskadRewardsController is
         return oldIndex;
     }
 
-    function claimRewards(
-        address[] calldata assets,
-        uint256 amount,
-        address to,
-        address reward
-    ) external override whenNotPaused returns (uint256) {
+    function claimRewards(address[] calldata assets, uint256 amount, address to, address reward)
+        external
+        override
+        whenNotPaused
+        returns (uint256)
+    {
         if (to == address(0)) revert InvalidToAddress();
         _maybeDistributePreviousEpoch();
         if (address(activityTracker) != address(0)) {
             activityTracker.closeUserEpochs(assets, msg.sender);
         }
-        return
-            _claimRewards(assets, amount, msg.sender, msg.sender, to, reward);
+        return _claimRewards(assets, amount, msg.sender, msg.sender, to, reward);
     }
 
-    function claimRewardsToSelf(
-        address[] calldata assets,
-        uint256 amount,
-        address reward
-    ) external override whenNotPaused returns (uint256) {
+    function claimRewardsToSelf(address[] calldata assets, uint256 amount, address reward)
+        external
+        override
+        whenNotPaused
+        returns (uint256)
+    {
         _maybeDistributePreviousEpoch();
         if (address(activityTracker) != address(0)) {
             activityTracker.closeUserEpochs(assets, msg.sender);
         }
-        return
-            _claimRewards(
-                assets,
-                amount,
-                msg.sender,
-                msg.sender,
-                msg.sender,
-                reward
-            );
+        return _claimRewards(assets, amount, msg.sender, msg.sender, msg.sender, reward);
     }
 
-    function claimAllRewards(
-        address[] calldata assets,
-        address to
-    )
+    function claimAllRewards(address[] calldata assets, address to)
         external
         override
         whenNotPaused
@@ -525,9 +417,7 @@ contract KaskadRewardsController is
         return _claimAllRewards(assets, msg.sender, msg.sender, to);
     }
 
-    function claimAllRewardsToSelf(
-        address[] calldata assets
-    )
+    function claimAllRewardsToSelf(address[] calldata assets)
         external
         override
         whenNotPaused
@@ -562,8 +452,7 @@ contract KaskadRewardsController is
             }
 
             address asset = assets[i];
-            RewardsDataTypes.RewardData storage rewardData = _assets[asset]
-                .rewards[reward];
+            RewardsDataTypes.RewardData storage rewardData = _assets[asset].rewards[reward];
 
             uint256 accrued = rewardData.usersData[user].accrued;
             if (accrued == 0) {
@@ -593,12 +482,7 @@ contract KaskadRewardsController is
         return totalClaimed;
     }
 
-    function _claimAllRewards(
-        address[] calldata assets,
-        address claimer,
-        address user,
-        address to
-    )
+    function _claimAllRewards(address[] calldata assets, address claimer, address user, address to)
         internal
         returns (address[] memory rewardsList, uint256[] memory claimedAmounts)
     {
@@ -613,8 +497,7 @@ contract KaskadRewardsController is
                 if (rewardsList[j] == address(0)) {
                     rewardsList[j] = reward;
                 }
-                RewardsDataTypes.RewardData storage rewardData = _assets[asset]
-                    .rewards[reward];
+                RewardsDataTypes.RewardData storage rewardData = _assets[asset].rewards[reward];
                 uint256 accrued = rewardData.usersData[user].accrued;
                 if (accrued == 0) {
                     continue;
@@ -636,33 +519,22 @@ contract KaskadRewardsController is
     }
 
     /// @notice Transfer rewards directly from this contract to user
-    function _transferRewards(
-        address to,
-        address reward,
-        uint256 amount
-    ) internal {
+    function _transferRewards(address to, address reward, uint256 amount) internal {
         IERC20(reward).safeTransfer(to, amount);
     }
 
-    function _getUserAssetBalances(
-        address[] calldata assets,
-        address user
-    )
+    function _getUserAssetBalances(address[] calldata assets, address user)
         internal
         view
         override
         returns (RewardsDataTypes.UserAssetBalance[] memory)
     {
-        RewardsDataTypes.UserAssetBalance[]
-            memory userAssetBalances = new RewardsDataTypes.UserAssetBalance[](
-                assets.length
-            );
+        RewardsDataTypes.UserAssetBalance[] memory userAssetBalances =
+            new RewardsDataTypes.UserAssetBalance[](assets.length);
         for (uint256 i = 0; i < assets.length; i++) {
             userAssetBalances[i].asset = assets[i];
-            userAssetBalances[i].userBalance = IScaledBalanceToken(assets[i])
-                .scaledBalanceOf(user);
-            userAssetBalances[i].totalSupply = IScaledBalanceToken(assets[i])
-                .scaledTotalSupply();
+            userAssetBalances[i].userBalance = IScaledBalanceToken(assets[i]).scaledBalanceOf(user);
+            userAssetBalances[i].totalSupply = IScaledBalanceToken(assets[i]).scaledTotalSupply();
         }
         return userAssetBalances;
     }
@@ -677,61 +549,48 @@ contract KaskadRewardsController is
         return address(0);
     }
 
-    function getTransferStrategy(
-        address
-    ) external pure override returns (address) {
+    function getTransferStrategy(address) external pure override returns (address) {
         return address(0);
     }
 
     function setClaimer(address, address) external override {}
 
-    function setTransferStrategy(
-        address,
-        ITransferStrategyBase
-    ) external override {}
+    function setTransferStrategy(address, ITransferStrategyBase) external override {}
 
     function setRewardOracle(address, AggregatorInterface) external override {}
 
-    function configureAssets(
-        RewardsDataTypes.RewardsConfigInput[] memory config
-    ) external override onlyEmissionManager {
+    function configureAssets(RewardsDataTypes.RewardsConfigInput[] memory config)
+        external
+        override
+        onlyEmissionManager
+    {
         for (uint256 i = 0; i < config.length; i++) {
-            config[i].totalSupply = IScaledBalanceToken(config[i].asset)
-                .scaledTotalSupply();
+            config[i].totalSupply = IScaledBalanceToken(config[i].asset).scaledTotalSupply();
         }
         _configureAssets(config);
     }
 
-    function handleAction(
-        address user,
-        uint256 totalSupply,
-        uint256 userBalance
-    ) external override {
+    function handleAction(address user, uint256 totalSupply, uint256 userBalance) external override {
         if (address(activityTracker) != address(0)) {
-            activityTracker.handleAction(
-                msg.sender,
-                user,
-                totalSupply,
-                userBalance
-            );
+            activityTracker.handleAction(msg.sender, user, totalSupply, userBalance);
         }
     }
 
-    function claimRewardsOnBehalf(
-        address[] calldata,
-        uint256,
-        address,
-        address,
-        address
-    ) external pure override returns (uint256) {
+    function claimRewardsOnBehalf(address[] calldata, uint256, address, address, address)
+        external
+        pure
+        override
+        returns (uint256)
+    {
         revert("Not supported");
     }
 
-    function claimAllRewardsOnBehalf(
-        address[] calldata,
-        address,
-        address
-    ) external pure override returns (address[] memory, uint256[] memory) {
+    function claimAllRewardsOnBehalf(address[] calldata, address, address)
+        external
+        pure
+        override
+        returns (address[] memory, uint256[] memory)
+    {
         revert("Not supported");
     }
 

@@ -80,11 +80,7 @@ contract GrowthPoolTest is Test {
         assertEq(receiver.lastAmount(), expected - toTvl);
         assertEq(kskd.balanceOf(rewards), toTvl);
         // FIX #23: verify EmissionManager was notified
-        assertEq(
-            mockEmissionManager.lastNotifiedAmount(),
-            toTvl,
-            "EmissionManager should be notified with TVL share"
-        );
+        assertEq(mockEmissionManager.lastNotifiedAmount(), toTvl, "EmissionManager should be notified with TVL share");
         vm.expectRevert(GrowthPool.AlreadyReleased.selector);
         pool.triggerTGE();
     }

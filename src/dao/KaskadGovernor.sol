@@ -1,21 +1,14 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {
-    ReentrancyGuard
-} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 import {IKaskadStrategy} from "../interfaces/IKaskadStrategy.sol";
 import {DecisionParams} from "../utils/DecisionParams.sol";
 import {EpochConfig} from "../config/kaskad/EpochConfig.sol";
 import {IEmissionManager} from "../interfaces/IEmissionManager.sol";
 
-contract KaskadGovernor is
-    ReentrancyGuard,
-    AccessControl,
-    DecisionParams,
-    EpochConfig
-{
+contract KaskadGovernor is ReentrancyGuard, AccessControl, DecisionParams, EpochConfig {
     error StrategyZeroAddress();
     error EpochAlreadyFinalized();
     error VotingWindowNotStarted();
@@ -58,18 +51,16 @@ contract KaskadGovernor is
     mapping(uint256 => mapping(Decision => uint256)) private sumWeightedValues;
     mapping(uint256 => mapping(Decision => uint16)) private finalizedValues;
 
-    mapping(uint256 => mapping(address => mapping(Decision => bool)))
-        public hasVoted;
+    mapping(uint256 => mapping(address => mapping(Decision => bool))) public hasVoted;
 
     mapping(uint256 => bool) public epochFinalized;
 
     mapping(Decision => GovernorDecisionParams) private _decisionParams;
 
-    constructor(
-        IKaskadStrategy strategy_,
-        address admin_,
-        uint256 epochStartTimestamp
-    ) DecisionParams() EpochConfig(epochStartTimestamp) {
+    constructor(IKaskadStrategy strategy_, address admin_, uint256 epochStartTimestamp)
+        DecisionParams()
+        EpochConfig(epochStartTimestamp)
+    {
         if (address(strategy_) == address(0)) {
             revert StrategyZeroAddress();
         }
@@ -92,10 +83,7 @@ contract KaskadGovernor is
             uint32 range = decisionRanges[i];
             uint16 minBps = uint16(range & 0xFFFF);
             uint16 maxBps = uint16(range >> 16);
-            _decisionParams[d] = GovernorDecisionParams({
-                minBps: minBps,
-                maxBps: maxBps
-            });
+            _decisionParams[d] = GovernorDecisionParams({minBps: minBps, maxBps: maxBps});
         }
     }
 
@@ -104,10 +92,7 @@ contract KaskadGovernor is
     }
 
     function vote(Decision decision, uint16 valueBps) external nonReentrant {
-        if (
-            decision == Decision.RESERVED ||
-            decision > Decision.MILESTONE_TVL_VS_VESTED_SHARE_BPS
-        ) {
+        if (decision == Decision.RESERVED || decision > Decision.MILESTONE_TVL_VS_VESTED_SHARE_BPS) {
             revert InvalidDecision();
         }
 
@@ -157,9 +142,7 @@ contract KaskadGovernor is
         emit Voted(epoch, decision, msg.sender, valueBps, weight);
     }
 
-    function finalizeEpoch(
-        uint256 epoch
-    ) external nonReentrant returns (uint16[10] memory results) {
+    function finalizeEpoch(uint256 epoch) external nonReentrant returns (uint16[10] memory results) {
         uint256 current = currentEpoch();
         if (current == 0 || epoch != current - 1) {
             revert EpochTooEarly();
@@ -207,26 +190,20 @@ contract KaskadGovernor is
     /// @dev FIX Issue #31: wrapped in try-catch so hook failure never blocks finalization
     function _executeEpochHooks(uint256 epoch) internal {
         if (emissionManager != address(0)) {
-            try
-                IEmissionManager(emissionManager).maybeDistributeEpoch(epoch)
-            {} catch {
+            try IEmissionManager(emissionManager).maybeDistributeEpoch(epoch) {}
+            catch {
                 emit EpochHookFailed(epoch, emissionManager);
             }
         }
     }
 
     /// @notice Set emission manager for epoch hooks
-    function setEmissionManager(
-        address emissionManager_
-    ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+    function setEmissionManager(address emissionManager_) external onlyRole(DEFAULT_ADMIN_ROLE) {
         emissionManager = emissionManager_;
         emit EmissionManagerSet(emissionManager_);
     }
 
-    function epochDecision(
-        uint256 epoch,
-        Decision decision
-    ) external view returns (uint16) {
+    function epochDecision(uint256 epoch, Decision decision) external view returns (uint16) {
         if (!epochFinalized[epoch]) {
             revert EpochNotFinalized();
         }
@@ -238,9 +215,7 @@ contract KaskadGovernor is
         return finalizedValues[epoch][decision];
     }
 
-    function decisionParams(
-        Decision decision
-    ) external view returns (GovernorDecisionParams memory) {
+    function decisionParams(Decision decision) external view returns (GovernorDecisionParams memory) {
         return _decisionParams[decision];
     }
 }

@@ -20,14 +20,7 @@ contract SupplyAdjustmentTest is BaseTest {
         super.setUp();
 
         // Deploy MockKSKD (with mint function for testing)
-        kskd = new MockKSKD(
-            "Kaskad",
-            "KSKD",
-            address(this),
-            address(this),
-            address(this),
-            address(this)
-        );
+        kskd = new MockKSKD("Kaskad", "KSKD", address(this), address(this), address(this), address(this));
 
         // Mint tokens for testing
         token18.mint(address(this), 1_000_000 ether);
@@ -47,11 +40,7 @@ contract SupplyAdjustmentTest is BaseTest {
     }
 
     function testBasketImmutable() public view {
-        assertEq(
-            address(adjustment.BASKET()),
-            address(basket),
-            "Basket should be set"
-        );
+        assertEq(address(adjustment.BASKET()), address(basket), "Basket should be set");
     }
 
     function testOwnerIsSet() public view {
@@ -80,24 +69,12 @@ contract SupplyAdjustmentTest is BaseTest {
         adjustment.redeemBasketShares();
 
         // Check tokens were redeemed
-        assertGt(
-            token18.balanceOf(address(adjustment)),
-            0,
-            "Should have redeemed tokens"
-        );
-        assertEq(
-            basket.balanceOf(address(adjustment)),
-            0,
-            "Should have no basket shares"
-        );
+        assertGt(token18.balanceOf(address(adjustment)), 0, "Should have redeemed tokens");
+        assertEq(basket.balanceOf(address(adjustment)), 0, "Should have no basket shares");
     }
 
     function testSlippageSettings() public {
-        assertEq(
-            adjustment.slippageBps(),
-            200,
-            "Default slippage should be 2%"
-        );
+        assertEq(adjustment.slippageBps(), 200, "Default slippage should be 2%");
 
         adjustment.setSlippage(300);
         assertEq(adjustment.slippageBps(), 300, "Slippage should be 3%");
@@ -111,12 +88,7 @@ contract SupplyAdjustmentTest is BaseTest {
 
     function testOnlyOwnerCanSetSlippage() public {
         vm.prank(address(0xBAD));
-        vm.expectRevert(
-            abi.encodeWithSelector(
-                Ownable.OwnableUnauthorizedAccount.selector,
-                address(0xBAD)
-            )
-        );
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, address(0xBAD)));
         adjustment.setSlippage(300);
     }
 
@@ -133,16 +105,9 @@ contract SupplyAdjustmentTest is BaseTest {
         kskd.approve(address(adjustment), type(uint256).max);
 
         // Get required KSKD (with 2% discount)
-        uint256 requiredKskd = adjustment.getRequiredKskd(
-            address(token18),
-            assetAmount
-        );
+        uint256 requiredKskd = adjustment.getRequiredKskd(address(token18), assetAmount);
         // Expected: 1000 * (10000 - 200) / 10000 = 980 KSKD
-        assertEq(
-            requiredKskd,
-            980 ether,
-            "Should require 980 KSKD (2% discount)"
-        );
+        assertEq(requiredKskd, 980 ether, "Should require 980 KSKD (2% discount)");
 
         uint256 kskdSupplyBefore = kskd.totalSupply();
         uint256 keeperKskdBefore = kskd.balanceOf(keeper);
@@ -152,30 +117,14 @@ contract SupplyAdjustmentTest is BaseTest {
         adjustment.executeAdjustment(address(token18), assetAmount);
 
         // Verify keeper received assets
-        assertEq(
-            token18.balanceOf(keeper),
-            assetAmount,
-            "Keeper should receive assets"
-        );
+        assertEq(token18.balanceOf(keeper), assetAmount, "Keeper should receive assets");
 
         // Verify KSKD was burned
-        assertEq(
-            kskd.totalSupply(),
-            kskdSupplyBefore - requiredKskd,
-            "KSKD should be burned"
-        );
-        assertEq(
-            kskd.balanceOf(keeper),
-            keeperKskdBefore - requiredKskd,
-            "Keeper KSKD should decrease"
-        );
+        assertEq(kskd.totalSupply(), kskdSupplyBefore - requiredKskd, "KSKD should be burned");
+        assertEq(kskd.balanceOf(keeper), keeperKskdBefore - requiredKskd, "Keeper KSKD should decrease");
 
         // Verify contract has no assets left
-        assertEq(
-            token18.balanceOf(address(adjustment)),
-            0,
-            "Contract should have no assets"
-        );
+        assertEq(token18.balanceOf(address(adjustment)), 0, "Contract should have no assets");
     }
 
     function testExecuteAdjustmentPartialAmount() public {
@@ -193,18 +142,10 @@ contract SupplyAdjustmentTest is BaseTest {
         adjustment.executeAdjustment(address(token18), partialAmount);
 
         // Verify keeper received partial amount
-        assertEq(
-            token18.balanceOf(keeper),
-            partialAmount,
-            "Keeper should receive partial amount"
-        );
+        assertEq(token18.balanceOf(keeper), partialAmount, "Keeper should receive partial amount");
 
         // Verify contract still has remaining assets
-        assertEq(
-            token18.balanceOf(address(adjustment)),
-            500 ether,
-            "Contract should have remaining assets"
-        );
+        assertEq(token18.balanceOf(address(adjustment)), 500 ether, "Contract should have remaining assets");
     }
 
     function testExecuteAdjustmentRevertsOnInsufficientBalance() public {
@@ -268,10 +209,7 @@ contract SupplyAdjustmentTest is BaseTest {
         oracle.setAssetPrice(address(token18), 2e8);
         oracle.setAssetPrice(address(kskd), 1e8);
 
-        uint256 requiredKskd = adjustment.getRequiredKskd(
-            address(token18),
-            100 ether
-        );
+        uint256 requiredKskd = adjustment.getRequiredKskd(address(token18), 100 ether);
         // Expected: 100 * 2 * (10000-200) / 10000 = 196 KSKD
         assertEq(requiredKskd, 196 ether, "Should require 196 KSKD");
     }
@@ -283,12 +221,7 @@ contract SupplyAdjustmentTest is BaseTest {
         assertEq(adjustment.owner(), newOwner, "Owner should be updated");
 
         // Old owner should not be able to set slippage
-        vm.expectRevert(
-            abi.encodeWithSelector(
-                Ownable.OwnableUnauthorizedAccount.selector,
-                address(this)
-            )
-        );
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, address(this)));
         adjustment.setSlippage(300);
 
         // New owner should be able to
@@ -302,12 +235,7 @@ contract SupplyAdjustmentTest is BaseTest {
         assertEq(adjustment.owner(), address(0), "Owner should be zero");
 
         // No one can set slippage now
-        vm.expectRevert(
-            abi.encodeWithSelector(
-                Ownable.OwnableUnauthorizedAccount.selector,
-                address(this)
-            )
-        );
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, address(this)));
         adjustment.setSlippage(300);
     }
 

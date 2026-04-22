@@ -11,10 +11,7 @@ contract PopulateTokens is Environment {
         uint256 deployerKey = vm.envUint("DEPLOYER_KEY");
         bool verbose = vm.envOr("VERBOSE", false);
 
-        console.log(
-            "[Kaskad] PopulateTokens starting (chainId=%s)",
-            block.chainid
-        );
+        console.log("[Kaskad] PopulateTokens starting (chainId=%s)", block.chainid);
         vm.startBroadcast(deployerKey);
 
         string[] memory symbols = getTokenSymbols();
@@ -31,11 +28,7 @@ contract PopulateTokens is Environment {
                 }
             } else {
                 TokenConfig memory tokenConfig = getTokenConfig(symbol);
-                ERC20Mintable token = new ERC20Mintable(
-                    symbol,
-                    symbol,
-                    tokenConfig.decimals
-                );
+                ERC20Mintable token = new ERC20Mintable(symbol, symbol, tokenConfig.decimals);
                 deployedAddresses[i] = address(token);
                 if (verbose) {
                     console.log(symbol, "deployed at:", address(token));

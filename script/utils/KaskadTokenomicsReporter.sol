@@ -4,8 +4,7 @@ pragma solidity ^0.8.24;
 import {Vm} from "forge-std/Vm.sol";
 
 contract KaskadTokenomicsReporter {
-    Vm private constant vm =
-        Vm(address(bytes20(uint160(uint256(keccak256("hevm cheat code"))))));
+    Vm private constant vm = Vm(address(bytes20(uint160(uint256(keccak256("hevm cheat code"))))));
 
     struct TokenomicsContracts {
         address teamMultisig;
@@ -32,18 +31,15 @@ contract KaskadTokenomicsReporter {
         uint256 growthBudget;
     }
 
-    function writeJsonReportTokenomics(
-        TokenomicsContracts memory c,
-        TokenomicsParams memory p
-    ) external returns (string memory) {
+    function writeJsonReportTokenomics(TokenomicsContracts memory c, TokenomicsParams memory p)
+        external
+        returns (string memory)
+    {
         string memory fileName;
         if (block.chainid == 31337) {
             fileName = "local-kaskad-tokenomics.json";
         } else {
-            fileName = string.concat(
-                vm.toString(block.chainid),
-                "-kaskad-tokenomics.json"
-            );
+            fileName = string.concat(vm.toString(block.chainid), "-kaskad-tokenomics.json");
         }
 
         string memory key = "tokenomics-report";
@@ -62,18 +58,10 @@ contract KaskadTokenomicsReporter {
         vm.serializeAddress(key, "rewardsController", c.rewardsController);
         vm.serializeAddress(key, "activityTracker", c.activityTracker);
         vm.serializeAddress(key, "growthPool", c.growthPool);
-        string memory output = vm.serializeAddress(
-            key,
-            "daoSplitter",
-            c.daoSplitter
-        );
+        string memory output = vm.serializeAddress(key, "daoSplitter", c.daoSplitter);
 
         output = vm.serializeUint(key, "emissionSplitBps", p.emissionSplitBps);
-        output = vm.serializeUint(
-            key,
-            "cashflowToVotersBps",
-            p.cashflowToVotersBps
-        );
+        output = vm.serializeUint(key, "cashflowToVotersBps", p.cashflowToVotersBps);
         output = vm.serializeUint(key, "coreFundingBps", p.coreFundingBps);
         output = vm.serializeUint(key, "growthBudget", p.growthBudget);
 

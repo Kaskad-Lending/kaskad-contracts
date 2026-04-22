@@ -2,12 +2,8 @@
 pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {
-    SafeERC20
-} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import {
-    ReentrancyGuard
-} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {EpochConfig} from "../config/kaskad/EpochConfig.sol";
 import {IEmissionManager} from "../interfaces/IEmissionManager.sol";
@@ -89,19 +85,8 @@ contract GrowthPool is ReentrancyGuard, Ownable, EpochConfig {
 
     // ============ Events ============
     event TGEReleased(uint256 amount, uint256 toTvl, uint256 toVested);
-    event MonthlyReleased(
-        uint256 indexed month,
-        uint256 amount,
-        uint256 toTvl,
-        uint256 toVested
-    );
-    event MilestoneTriggered(
-        uint8 indexed level,
-        uint256 tvl,
-        uint256 amount,
-        uint256 toTvl,
-        uint256 toVested
-    );
+    event MonthlyReleased(uint256 indexed month, uint256 amount, uint256 toTvl, uint256 toVested);
+    event MilestoneTriggered(uint8 indexed level, uint256 tvl, uint256 amount, uint256 toTvl, uint256 toVested);
     event RemainderReleased(uint256 amount, uint256 toTvl, uint256 toVested);
 
     constructor(
@@ -116,12 +101,8 @@ contract GrowthPool is ReentrancyGuard, Ownable, EpochConfig {
         address owner_
     ) EpochConfig(epochStartTimestamp) Ownable(owner_) {
         if (
-            address(kskd_) == address(0) ||
-            strategy_ == address(0) ||
-            activityTracker_ == address(0) ||
-            rewardsController_ == address(0) ||
-            communityVesting_ == address(0) ||
-            emissionManager_ == address(0)
+            address(kskd_) == address(0) || strategy_ == address(0) || activityTracker_ == address(0)
+                || rewardsController_ == address(0) || communityVesting_ == address(0) || emissionManager_ == address(0)
         ) {
             revert ZeroAddress();
         }
@@ -195,9 +176,7 @@ contract GrowthPool is ReentrancyGuard, Ownable, EpochConfig {
             if (!milestoneReleased[i]) revert MilestoneNotMet();
         }
 
-        uint16 releaseBps = level <= 3
-            ? MILESTONE_SMALL_BPS
-            : MILESTONE_LARGE_BPS;
+        uint16 releaseBps = level <= 3 ? MILESTONE_SMALL_BPS : MILESTONE_LARGE_BPS;
         uint256 amount = (totalBudget * releaseBps) / 10000;
 
         if (releasedTotal + amount > totalBudget) revert InsufficientBudget();
@@ -232,9 +211,7 @@ contract GrowthPool is ReentrancyGuard, Ownable, EpochConfig {
     /// @notice Distribute amount between TVL participants and Vested holders
     /// @return toTvl Amount sent to RewardsController
     /// @return toVested Amount sent to CommunityRoundVesting
-    function _distribute(
-        uint256 amount
-    ) internal returns (uint256 toTvl, uint256 toVested) {
+    function _distribute(uint256 amount) internal returns (uint256 toTvl, uint256 toVested) {
         // Get split from Strategy (TVL share in basis points)
         uint16 tvlShareBps = strategy.milestoneTvlVsVestedBps();
 
@@ -256,9 +233,7 @@ contract GrowthPool is ReentrancyGuard, Ownable, EpochConfig {
 
     // ============ View Functions ============
 
-    function _getMilestoneThreshold(
-        uint8 level
-    ) internal pure returns (uint256) {
+    function _getMilestoneThreshold(uint8 level) internal pure returns (uint256) {
         if (level == 1) return TVL_LEVEL_1;
         if (level == 2) return TVL_LEVEL_2;
         if (level == 3) return TVL_LEVEL_3;
@@ -269,9 +244,7 @@ contract GrowthPool is ReentrancyGuard, Ownable, EpochConfig {
         return type(uint256).max;
     }
 
-    function getMilestoneThreshold(
-        uint8 level
-    ) external pure returns (uint256) {
+    function getMilestoneThreshold(uint8 level) external pure returns (uint256) {
         return _getMilestoneThreshold(level);
     }
 

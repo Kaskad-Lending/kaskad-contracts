@@ -3,22 +3,12 @@ pragma solidity ^0.8.24;
 
 import {Script, console} from "forge-std/Script.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {
-    IAaveOracle
-} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
-import {
-    IPoolAddressesProvider
-} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
+import {IAaveOracle} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
+import {IPoolAddressesProvider} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
 import {IPool} from "@aave-v3-origin/src/contracts/interfaces/IPool.sol";
-import {
-    DataTypes
-} from "@aave-v3-origin/src/contracts/protocol/libraries/types/DataTypes.sol";
-import {
-    IAaveIncentivesController
-} from "@aave-v3-origin/src/contracts/interfaces/IAaveIncentivesController.sol";
-import {
-    IncentivizedERC20
-} from "@aave-v3-origin/src/contracts/protocol/tokenization/base/IncentivizedERC20.sol";
+import {DataTypes} from "@aave-v3-origin/src/contracts/protocol/libraries/types/DataTypes.sol";
+import {IAaveIncentivesController} from "@aave-v3-origin/src/contracts/interfaces/IAaveIncentivesController.sol";
+import {IncentivizedERC20} from "@aave-v3-origin/src/contracts/protocol/tokenization/base/IncentivizedERC20.sol";
 
 // Core contracts
 import {KSKD} from "../src/KSKD.sol";
@@ -44,9 +34,7 @@ import {SupplyAdjustment} from "../src/utils/SupplyAdjustment.sol";
 import {KaskadRewardsController} from "../src/KaskadRewardsController.sol";
 
 // Revenue
-import {
-    DaoRevenueSplitter
-} from "../src/revenue-splitter/DaoRevenueSplitter.sol";
+import {DaoRevenueSplitter} from "../src/revenue-splitter/DaoRevenueSplitter.sol";
 import {KaskadTokenomicsReporter} from "./utils/KaskadTokenomicsReporter.sol";
 
 /**
@@ -124,10 +112,7 @@ contract DeployKaskadTokenomics is Script {
     function run() external returns (Contracts memory c) {
         DeployConfig memory cfg = _loadConfig();
 
-        console.log(
-            "[Kaskad] DeployKaskadTokenomics starting (chainId=%s)",
-            block.chainid
-        );
+        console.log("[Kaskad] DeployKaskadTokenomics starting (chainId=%s)", block.chainid);
 
         uint256 deployerKey = vm.envUint("DEPLOYER_KEY");
         vm.startBroadcast(deployerKey);
@@ -138,12 +123,7 @@ contract DeployKaskadTokenomics is Script {
         _deployPhase4(c, cfg);
         _deployPhase5(c, cfg);
 
-        c.supplyAdjustment.initialize(
-            c.kskd,
-            IAaveOracle(cfg.oracle),
-            c.basket,
-            c.teamMultisig
-        );
+        c.supplyAdjustment.initialize(c.kskd, IAaveOracle(cfg.oracle), c.basket, c.teamMultisig);
 
         vm.stopBroadcast();
 
@@ -151,8 +131,7 @@ contract DeployKaskadTokenomics is Script {
             _wireWithGovernance(c, cfg.verbose);
         }
 
-        uint256 growthBudget = (c.kskd.TOTAL_SUPPLY() * 2326 * 25) /
-            (10000 * 100);
+        uint256 growthBudget = (c.kskd.TOTAL_SUPPLY() * 2326 * 25) / (10000 * 100);
         string memory reportPath = _writeReport(c, growthBudget);
         console.log("[report] %s", reportPath);
 
@@ -165,13 +144,8 @@ contract DeployKaskadTokenomics is Script {
         cfg.verbose = vm.envOr("VERBOSE", false);
         cfg.simulateGov = vm.envOr("SIMULATE_GOV_ACTIONS", true);
 
-        string memory marketReport = vm.readFile(
-            "reports/local-market-deployment.json"
-        );
-        cfg.poolProvider = vm.parseJsonAddress(
-            marketReport,
-            ".poolAddressesProvider"
-        );
+        string memory marketReport = vm.readFile("reports/local-market-deployment.json");
+        cfg.poolProvider = vm.parseJsonAddress(marketReport, ".poolAddressesProvider");
         cfg.oracle = vm.parseJsonAddress(marketReport, ".aaveOracle");
 
         cfg.teamMultisig = vm.envOr("TEAM_MULTISIG", cfg.deployer);
@@ -181,86 +155,47 @@ contract DeployKaskadTokenomics is Script {
         cfg.coreFundingWallet = vm.envOr("CORE_FUNDING_WALLET", cfg.deployer);
         // Epoch start timestamp: all contracts share this value for synchronized epochs
         // Can be set via EPOCH_START_TIMESTAMP env var, otherwise uses current block.timestamp
-        cfg.epochStartTimestamp = vm.envOr(
-            "EPOCH_START_TIMESTAMP",
-            block.timestamp
-        );
+        cfg.epochStartTimestamp = vm.envOr("EPOCH_START_TIMESTAMP", block.timestamp);
     }
 
-    function _deployPhase1(
-        Contracts memory c,
-        DeployConfig memory cfg
-    ) internal {
+    function _deployPhase1(Contracts memory c, DeployConfig memory cfg) internal {
         console.log("[phase] Base infrastructure");
         c.teamMultisig = cfg.teamMultisig;
         c.treasury = cfg.treasury;
         address[] memory basketTokens = new address[](0);
-        c.basket = new Basket4626(
-            "Kaskad DAO Basket",
-            "KSKD-BASKET",
-            basketTokens,
-            IAaveOracle(cfg.oracle),
-            c.teamMultisig
-        );
+        c.basket =
+            new Basket4626("Kaskad DAO Basket", "KSKD-BASKET", basketTokens, IAaveOracle(cfg.oracle), c.teamMultisig);
         c.emissionVault = new KSKDEmissionVault(cfg.epochStartTimestamp);
     }
 
-    function _deployPhase2(
-        Contracts memory c,
-        DeployConfig memory cfg
-    ) internal {
+    function _deployPhase2(Contracts memory c, DeployConfig memory cfg) internal {
         console.log("[phase] KSKD token");
 
         // Predict TeamVesting address before creating KSKD
         // TeamVesting will be created right after supplyAdjustment (nonce + 3)
         uint64 currentNonce = vm.getNonce(cfg.deployer);
-        address predictedTeamVesting = vm.computeCreateAddress(
-            cfg.deployer,
-            currentNonce + 4
-        );
+        address predictedTeamVesting = vm.computeCreateAddress(cfg.deployer, currentNonce + 4);
 
         c.kskd = _createKSKD(c, cfg, predictedTeamVesting);
-        c.stKskdVault = new StKSKDVault(
-            c.kskd,
-            "Staked KSKD",
-            "stKSKD",
-            c.teamMultisig
-        );
+        c.stKskdVault = new StKSKDVault(c.kskd, "Staked KSKD", "stKSKD", c.teamMultisig);
         c.supplyAdjustment = new SupplyAdjustment();
         c.communityVesting = new CommunityRoundVesting(c.kskd, c.teamMultisig);
-        c.teamVesting = new TeamVesting(
-            IERC20(address(c.kskd)),
-            c.teamMultisig
-        );
+        c.teamVesting = new TeamVesting(IERC20(address(c.kskd)), c.teamMultisig);
 
         // Verify prediction was correct
-        require(
-            address(c.teamVesting) == predictedTeamVesting,
-            "TeamVesting address mismatch"
-        );
+        require(address(c.teamVesting) == predictedTeamVesting, "TeamVesting address mismatch");
     }
 
     /// @notice Override in LocalDeploy to use MockKSKD
-    function _createKSKD(
-        Contracts memory c,
-        DeployConfig memory,
-        address teamVestingAddr
-    ) internal virtual returns (KSKD) {
-        return
-            new KSKD(
-                "Kaskad",
-                "KSKD",
-                address(c.emissionVault),
-                c.teamMultisig,
-                teamVestingAddr,
-                c.treasury
-            );
+    function _createKSKD(Contracts memory c, DeployConfig memory, address teamVestingAddr)
+        internal
+        virtual
+        returns (KSKD)
+    {
+        return new KSKD("Kaskad", "KSKD", address(c.emissionVault), c.teamMultisig, teamVestingAddr, c.treasury);
     }
 
-    function _deployPhase3(
-        Contracts memory c,
-        DeployConfig memory cfg
-    ) internal {
+    function _deployPhase3(Contracts memory c, DeployConfig memory cfg) internal {
         console.log("[phase] DAO and governance");
         c.strategy = new KaskadStrategy(
             IERC20(address(c.basket)),
@@ -269,24 +204,13 @@ contract DeployKaskadTokenomics is Script {
             c.teamMultisig,
             cfg.epochStartTimestamp
         );
-        c.governor = new KaskadGovernor(
-            c.strategy,
-            c.teamMultisig,
-            cfg.epochStartTimestamp
-        );
+        c.governor = new KaskadGovernor(c.strategy, c.teamMultisig, cfg.epochStartTimestamp);
     }
 
-    function _deployPhase4(
-        Contracts memory c,
-        DeployConfig memory cfg
-    ) internal {
+    function _deployPhase4(Contracts memory c, DeployConfig memory cfg) internal {
         console.log("[phase] Rewards");
         c.emissionManager = new EmissionManager(
-            c.teamMultisig,
-            c.emissionVault,
-            address(c.strategy),
-            address(c.kskd),
-            cfg.epochStartTimestamp
+            c.teamMultisig, c.emissionVault, address(c.strategy), address(c.kskd), cfg.epochStartTimestamp
         );
         c.rewardsController = new KaskadRewardsController(
             address(c.emissionManager),
@@ -296,18 +220,11 @@ contract DeployKaskadTokenomics is Script {
             cfg.epochStartTimestamp,
             cfg.teamMultisig
         );
-        c.activityTracker = new KaskadActivityTracker(
-            c.strategy,
-            c.rewardsController,
-            cfg.epochStartTimestamp
-        );
+        c.activityTracker = new KaskadActivityTracker(c.strategy, c.rewardsController, cfg.epochStartTimestamp);
         c.emissionManager.initialize(address(c.rewardsController));
     }
 
-    function _deployPhase5(
-        Contracts memory c,
-        DeployConfig memory cfg
-    ) internal {
+    function _deployPhase5(Contracts memory c, DeployConfig memory cfg) internal {
         console.log("[phase] Growth");
         uint256 communityKskd = (c.kskd.TOTAL_SUPPLY() * 2326) / 10000;
         uint256 growthBudget = (communityKskd * 25) / 100;
@@ -340,10 +257,7 @@ contract DeployKaskadTokenomics is Script {
         vm.startBroadcast(deployerKey);
 
         // EmissionVault initialization
-        c.emissionVault.initialize(
-            IERC20(address(c.kskd)),
-            address(c.emissionManager)
-        );
+        c.emissionVault.initialize(IERC20(address(c.kskd)), address(c.emissionManager));
 
         // Strategy initialization
         c.strategy.initialize(c.governor, address(c.stKskdVault));
@@ -362,20 +276,11 @@ contract DeployKaskadTokenomics is Script {
         c.rewardsController.initialize(address(c.activityTracker));
 
         // FIX C-18: Grant DISTRIBUTOR_ROLE to authorized callers of maybeDistributeEpoch
-        c.emissionManager.grantRole(
-            c.emissionManager.DISTRIBUTOR_ROLE(),
-            address(c.governor)
-        );
-        c.emissionManager.grantRole(
-            c.emissionManager.DISTRIBUTOR_ROLE(),
-            address(c.rewardsController)
-        );
+        c.emissionManager.grantRole(c.emissionManager.DISTRIBUTOR_ROLE(), address(c.governor));
+        c.emissionManager.grantRole(c.emissionManager.DISTRIBUTOR_ROLE(), address(c.rewardsController));
 
         // FIX Issue #23: Grant GROWTH_POOL_ROLE to GrowthPool for notifyGrowthPoolReward
-        c.emissionManager.grantRole(
-            c.emissionManager.GROWTH_POOL_ROLE(),
-            address(c.growthPool)
-        );
+        c.emissionManager.grantRole(c.emissionManager.GROWTH_POOL_ROLE(), address(c.growthPool));
 
         vm.stopBroadcast();
 
@@ -385,11 +290,7 @@ contract DeployKaskadTokenomics is Script {
     }
 
     /// @notice Connect KaskadRewardsController to Aave aTokens
-    function _connectToAave(
-        address poolProvider,
-        address rewardsController,
-        address[] memory tokens
-    ) internal {
+    function _connectToAave(address poolProvider, address rewardsController, address[] memory tokens) internal {
         console.log("[phase] Connecting rewards to Aave aTokens");
 
         IPoolAddressesProvider provider = IPoolAddressesProvider(poolProvider);
@@ -399,23 +300,17 @@ contract DeployKaskadTokenomics is Script {
         vm.startBroadcast(deployerKey);
 
         for (uint256 i = 0; i < tokens.length; i++) {
-            DataTypes.ReserveDataLegacy memory data = pool.getReserveData(
-                tokens[i]
-            );
+            DataTypes.ReserveDataLegacy memory data = pool.getReserveData(tokens[i]);
             address aToken = data.aTokenAddress;
             address varDebt = data.variableDebtTokenAddress;
 
             if (aToken != address(0)) {
-                IncentivizedERC20(aToken).setIncentivesController(
-                    IAaveIncentivesController(rewardsController)
-                );
+                IncentivizedERC20(aToken).setIncentivesController(IAaveIncentivesController(rewardsController));
                 console.log("  aToken connected:", aToken);
             }
 
             if (varDebt != address(0)) {
-                IncentivizedERC20(varDebt).setIncentivesController(
-                    IAaveIncentivesController(rewardsController)
-                );
+                IncentivizedERC20(varDebt).setIncentivesController(IAaveIncentivesController(rewardsController));
                 console.log("  varDebt connected:", varDebt);
             }
         }
@@ -424,10 +319,7 @@ contract DeployKaskadTokenomics is Script {
         console.log("Aave incentives connected");
     }
 
-    function _writeReport(
-        Contracts memory c,
-        uint256 growthBudget
-    ) internal returns (string memory) {
+    function _writeReport(Contracts memory c, uint256 growthBudget) internal returns (string memory) {
         KaskadTokenomicsReporter reporter = new KaskadTokenomicsReporter();
         KaskadTokenomicsReporter.TokenomicsContracts memory tc;
         tc.teamMultisig = c.teamMultisig;
@@ -455,10 +347,7 @@ contract DeployKaskadTokenomics is Script {
         return reporter.writeJsonReportTokenomics(tc, params);
     }
 
-    function _printSummary(
-        Contracts memory c,
-        uint256 growthBudget
-    ) internal view {
+    function _printSummary(Contracts memory c, uint256 growthBudget) internal view {
         console.log("Core:");
         console.log("  TeamMultisig:", c.teamMultisig);
         console.log("  Treasury:", c.treasury);

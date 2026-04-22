@@ -19,24 +19,12 @@ import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 ///   - `epochIndexSnapshot` may need to be force-set for completed epochs
 ///     if the natural snapshot mechanism hasn't run (e.g., no one called
 ///     handleAction in the first epoch after deployment).
-contract MigratableKaskadActivityTracker is
-    KaskadActivityTracker,
-    AccessControl
-{
+contract MigratableKaskadActivityTracker is KaskadActivityTracker, AccessControl {
     bool public migrationComplete;
 
     event MigrationCompleted();
-    event UserRewardsForced(
-        address indexed user,
-        address indexed asset,
-        address indexed reward
-    );
-    event EpochSnapshotForced(
-        address indexed asset,
-        address indexed reward,
-        uint256 epochId,
-        uint256 index
-    );
+    event UserRewardsForced(address indexed user, address indexed asset, address indexed reward);
+    event EpochSnapshotForced(address indexed asset, address indexed reward, uint256 epochId, uint256 index);
 
     error MigrationAlreadyComplete();
     error ArrayLengthMismatch();
@@ -61,16 +49,14 @@ contract MigratableKaskadActivityTracker is
     /// @param users Array of user addresses
     /// @param assets Array of asset addresses (aTokens/vTokens) — same for all users
     /// @param reward The reward token address
-    function forceInitUserRewards(
-        address[] calldata users,
-        address[] calldata assets,
-        address reward
-    ) external onlyRole(DEFAULT_ADMIN_ROLE) onlyDuringMigration {
+    function forceInitUserRewards(address[] calldata users, address[] calldata assets, address reward)
+        external
+        onlyRole(DEFAULT_ADMIN_ROLE)
+        onlyDuringMigration
+    {
         for (uint256 i = 0; i < users.length; i++) {
             for (uint256 j = 0; j < assets.length; j++) {
-                UserRewards storage ur = _userRewards[users[i]][assets[j]][
-                    reward
-                ];
+                UserRewards storage ur = _userRewards[users[i]][assets[j]][reward];
                 if (!ur.initialized) {
                     ur.lastClaimedEpoch = 0;
                     ur.userIndex = 0;
@@ -91,12 +77,11 @@ contract MigratableKaskadActivityTracker is
     /// @param reward The reward token address
     /// @param epochId The epoch to snapshot
     /// @param index The cumulative reward index value at epoch end
-    function forceSetEpochSnapshot(
-        address asset,
-        address reward,
-        uint256 epochId,
-        uint256 index
-    ) external onlyRole(DEFAULT_ADMIN_ROLE) onlyDuringMigration {
+    function forceSetEpochSnapshot(address asset, address reward, uint256 epochId, uint256 index)
+        external
+        onlyRole(DEFAULT_ADMIN_ROLE)
+        onlyDuringMigration
+    {
         epochIndexSnapshot[asset][reward][epochId] = index;
         _setEpochStartIndexCache(asset, reward, epochId + 1, index);
 
@@ -135,11 +120,7 @@ contract MigratableKaskadActivityTracker is
     }
 
     /// @notice Seal migration — no more forced state changes
-    function completeMigration()
-        external
-        onlyRole(DEFAULT_ADMIN_ROLE)
-        onlyDuringMigration
-    {
+    function completeMigration() external onlyRole(DEFAULT_ADMIN_ROLE) onlyDuringMigration {
         migrationComplete = true;
         emit MigrationCompleted();
     }

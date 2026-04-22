@@ -67,7 +67,8 @@ contract Basket4626Test is BaseTest {
         amts[1] = 2_000_000;
         basket.depositBasket(toks, amts, address(this));
         basket.allowToken(address(token6), false);
-        (address[] memory outTokens, uint256[] memory amounts) = basket.redeemProRata(basket.balanceOf(address(this)) / 2, address(this));
+        (address[] memory outTokens, uint256[] memory amounts) =
+            basket.redeemProRata(basket.balanceOf(address(this)) / 2, address(this));
         assertEq(outTokens.length, 2);
         assertEq(amounts[1], 0);
         assertGt(amounts[0], 0);

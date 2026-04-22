@@ -14,10 +14,7 @@ contract MintTokens is Environment {
 
         string[] memory symbols = getTokenSymbols();
 
-        console.log(
-            "[Kaskad] MintTokens starting (chainId=%s)",
-            block.chainid
-        );
+        console.log("[Kaskad] MintTokens starting (chainId=%s)", block.chainid);
         for (uint256 i = 0; i < userKeys.length; i++) {
             uint256 key = userKeys[i];
             address user = vm.addr(key);

@@ -32,10 +32,7 @@ contract MigratableKaskadActivityTrackerTest is Test {
         rewards.setAsset(address(assetB), REWARD, 18);
 
         tracker = new MigratableKaskadActivityTracker(
-            strategy,
-            KaskadRewardsController(address(rewards)),
-            startTs,
-            address(this)
+            strategy, KaskadRewardsController(address(rewards)), startTs, address(this)
         );
     }
 
@@ -53,11 +50,8 @@ contract MigratableKaskadActivityTrackerTest is Test {
 
         _handleAction(address(assetA), alice);
 
-        (
-            uint64 lastClaimedEpoch,
-            uint128 userIndex,
-            bool initialized
-        ) = tracker._userRewards(alice, address(assetA), REWARD);
+        (uint64 lastClaimedEpoch, uint128 userIndex, bool initialized) =
+            tracker._userRewards(alice, address(assetA), REWARD);
 
         assertTrue(initialized);
         assertEq(lastClaimedEpoch, 1);
@@ -91,16 +85,8 @@ contract MigratableKaskadActivityTrackerTest is Test {
         assetB.setTotalSupply(50e18);
         _handleAction(address(assetB), alice);
 
-        (, uint128 userIndexA, ) = tracker._userRewards(
-            alice,
-            address(assetA),
-            REWARD
-        );
-        (, uint128 userIndexB, ) = tracker._userRewards(
-            alice,
-            address(assetB),
-            REWARD
-        );
+        (, uint128 userIndexA,) = tracker._userRewards(alice, address(assetA), REWARD);
+        (, uint128 userIndexB,) = tracker._userRewards(alice, address(assetB), REWARD);
 
         assertEq(tracker.lastSnapshotEpoch(address(assetA), REWARD), 3);
         assertEq(tracker.lastSnapshotEpoch(address(assetB), REWARD), 3);
@@ -136,9 +122,7 @@ contract MigrationMockStrategy is IKaskadStrategy {
 
     function syncParticipation(address) external override {}
 
-    function userEpochState(
-        address user
-    )
+    function userEpochState(address user)
         external
         view
         override
@@ -146,29 +130,14 @@ contract MigrationMockStrategy is IKaskadStrategy {
     {
         uint64 supplierSince = supplierEligibleSinceMap[user];
         uint64 borrowerSince = borrowerEligibleSinceMap[user];
-        return (
-            0,
-            0,
-            0,
-            supplierSince,
-            borrowerSince,
-            0,
-            supplierSince != 0,
-            borrowerSince != 0
-        );
+        return (0, 0, 0, supplierSince, borrowerSince, 0, supplierSince != 0, borrowerSince != 0);
     }
 
-    function isEligibleSupplier(
-        address user,
-        uint256
-    ) external view override returns (bool) {
+    function isEligibleSupplier(address user, uint256) external view override returns (bool) {
         return supplierEligibleSinceMap[user] != 0;
     }
 
-    function isEligibleBorrower(
-        address user,
-        uint256
-    ) external view override returns (bool) {
+    function isEligibleBorrower(address user, uint256) external view override returns (bool) {
         return borrowerEligibleSinceMap[user] != 0;
     }
 
@@ -186,12 +155,7 @@ contract MigrationMockStrategy is IKaskadStrategy {
         return 0;
     }
 
-    function supplyAdjustmentShareBpsGov()
-        external
-        pure
-        override
-        returns (uint16)
-    {
+    function supplyAdjustmentShareBpsGov() external pure override returns (uint16) {
         return 0;
     }
 
@@ -203,12 +167,7 @@ contract MigrationMockStrategy is IKaskadStrategy {
         return 0;
     }
 
-    function undistributedToNextEpochBps()
-        external
-        pure
-        override
-        returns (uint16)
-    {
+    function undistributedToNextEpochBps() external pure override returns (uint16) {
         return 0;
     }
 
@@ -249,31 +208,18 @@ contract MigrationMockRewards {
     mapping(address => RewardState) public rewardStateByAsset;
 
     function setAsset(address asset, address reward, uint8 decimals) external {
-        rewardStateByAsset[asset] = RewardState({
-            index: 0,
-            decimals: decimals,
-            reward: reward
-        });
+        rewardStateByAsset[asset] = RewardState({index: 0, decimals: decimals, reward: reward});
     }
 
-    function setStoredIndex(
-        address asset,
-        address,
-        uint256 index
-    ) external {
+    function setStoredIndex(address asset, address, uint256 index) external {
         rewardStateByAsset[asset].index = index;
     }
 
-    function getAssetAvailableRewardsCount(
-        address
-    ) external pure returns (uint256) {
+    function getAssetAvailableRewardsCount(address) external pure returns (uint256) {
         return 1;
     }
 
-    function getAssetReward(
-        address asset,
-        uint256
-    ) external view returns (address) {
+    function getAssetReward(address asset, uint256) external view returns (address) {
         return rewardStateByAsset[asset].reward;
     }
 
@@ -281,35 +227,19 @@ contract MigrationMockRewards {
         return rewardStateByAsset[asset].decimals;
     }
 
-    function getRewardIndex(
-        address asset,
-        address
-    ) external view returns (uint256) {
+    function getRewardIndex(address asset, address) external view returns (uint256) {
         return rewardStateByAsset[asset].index;
     }
 
-    function getCurrentRewardIndex(
-        address asset,
-        address
-    ) external view returns (uint256) {
+    function getCurrentRewardIndex(address asset, address) external view returns (uint256) {
         return rewardStateByAsset[asset].index;
     }
 
-    function updateRewardIndexForTracker(
-        address asset,
-        address,
-        uint256,
-        uint256
-    ) external returns (uint256) {
+    function updateRewardIndexForTracker(address asset, address, uint256, uint256) external returns (uint256) {
         return rewardStateByAsset[asset].index;
     }
 
-    function recordAccruedReward(
-        address,
-        address,
-        address,
-        uint256
-    ) external {}
+    function recordAccruedReward(address, address, address, uint256) external {}
 
     function recordUndistributed(uint256, address, uint256) external {}
 

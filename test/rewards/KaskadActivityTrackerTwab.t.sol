@@ -4,9 +4,7 @@ pragma solidity ^0.8.24;
 import {Test, console} from "forge-std/Test.sol";
 import {KaskadActivityTracker} from "../../src/dao/KaskadActivityTracker.sol";
 import {IKaskadStrategy} from "../../src/interfaces/IKaskadStrategy.sol";
-import {
-    IKaskadActivityTracker
-} from "../../src/interfaces/IKaskadActivityTracker.sol";
+import {IKaskadActivityTracker} from "../../src/interfaces/IKaskadActivityTracker.sol";
 import {KaskadRewardsController} from "../../src/KaskadRewardsController.sol";
 import {DecisionParams} from "../../src/utils/DecisionParams.sol";
 import {ERC20Mintable} from "../../src/mocks/ERC20Mintable.sol";
@@ -34,11 +32,7 @@ contract KaskadActivityTrackerTwabTest is Test {
         startTs = block.timestamp;
         strategy = new TwabMockStrategy();
         rewards = new TwabMockRewards();
-        tracker = new KaskadActivityTracker(
-            strategy,
-            KaskadRewardsController(address(rewards)),
-            startTs
-        );
+        tracker = new KaskadActivityTracker(strategy, KaskadRewardsController(address(rewards)), startTs);
         rewardToken = new ERC20Mintable("R", "R", 18);
         asset = new TwabMockScaledToken();
 
@@ -82,16 +76,8 @@ contract KaskadActivityTrackerTwabTest is Test {
         tracker.closeUserEpochs(assets, alice);
         tracker.closeUserEpochs(assets, bob);
 
-        uint256 aliceRewards = rewards.accrued(
-            alice,
-            address(asset),
-            address(rewardToken)
-        );
-        uint256 bobRewards = rewards.accrued(
-            bob,
-            address(asset),
-            address(rewardToken)
-        );
+        uint256 aliceRewards = rewards.accrued(alice, address(asset), address(rewardToken));
+        uint256 bobRewards = rewards.accrued(bob, address(asset), address(rewardToken));
 
         // Total index delta per epoch = 1e18 (from mock). Rewards = balance * 1e18 / 1e18 = balance
         // So alice should get ~300 ether, bob ~700 ether across the epochs
@@ -101,12 +87,7 @@ contract KaskadActivityTrackerTwabTest is Test {
         // Check proportionality: alice/total ≈ 30%, bob/total ≈ 70%
         // Allow 1% tolerance for integer rounding
         uint256 alicePct = (aliceRewards * 10000) / totalRewards;
-        assertApproxEqAbs(
-            alicePct,
-            3000,
-            100,
-            "Alice should get ~30% of rewards"
-        );
+        assertApproxEqAbs(alicePct, 3000, 100, "Alice should get ~30% of rewards");
     }
 
     // ========== Test 2: Last-Minute Deposit Attack ==========
@@ -133,12 +114,7 @@ contract KaskadActivityTrackerTwabTest is Test {
         asset.setTotalSupply(10_100 ether);
 
         vm.prank(address(rewards));
-        tracker.handleAction(
-            address(asset),
-            attacker,
-            10_100 ether,
-            10_000 ether
-        );
+        tracker.handleAction(address(asset), attacker, 10_100 ether, 10_000 ether);
 
         // Cross to epoch 1 — attacker withdraws at boundary
         vm.warp(startTs + EPOCH_DURATION + 1);
@@ -163,16 +139,8 @@ contract KaskadActivityTrackerTwabTest is Test {
         tracker.closeUserEpochs(assets, alice);
         tracker.closeUserEpochs(assets, attacker);
 
-        uint256 aliceRewards = rewards.accrued(
-            alice,
-            address(asset),
-            address(rewardToken)
-        );
-        uint256 attackerRewards = rewards.accrued(
-            attacker,
-            address(asset),
-            address(rewardToken)
-        );
+        uint256 aliceRewards = rewards.accrued(alice, address(asset), address(rewardToken));
+        uint256 attackerRewards = rewards.accrued(attacker, address(asset), address(rewardToken));
 
         assertGt(aliceRewards, 0, "Alice must receive rewards");
 
@@ -186,11 +154,7 @@ contract KaskadActivityTrackerTwabTest is Test {
         if (totalEpoch0 > 0) {
             uint256 alicePct = (aliceRewards * 10000) / totalEpoch0;
             // Alice should get meaningful share thanks to TWAB
-            assertGt(
-                alicePct,
-                200,
-                "Alice should get > 2% (TWAB protection vs 1% without)"
-            );
+            assertGt(alicePct, 200, "Alice should get > 2% (TWAB protection vs 1% without)");
             console.log("Alice pct (bps):", alicePct);
         }
 
@@ -236,11 +200,7 @@ contract KaskadActivityTrackerTwabTest is Test {
         assets[0] = address(asset);
         tracker.closeUserEpochs(assets, alice);
 
-        uint256 aliceRewards = rewards.accrued(
-            alice,
-            address(asset),
-            address(rewardToken)
-        );
+        uint256 aliceRewards = rewards.accrued(alice, address(asset), address(rewardToken));
 
         // TWAB for epoch 0: (1000 * 15 days + 200 * 15 days) / 30 days = 600 ether avg
         // Reward = twab * indexDelta / assetUnit = 600 * 1e18 / 1e18 = 600 ether
@@ -294,17 +254,9 @@ contract KaskadActivityTrackerTwabTest is Test {
         tracker.closeUserEpochs(assets, bob);
         tracker.closeUserEpochs(assets, charlie);
 
-        uint256 aR = rewards.accrued(
-            alice,
-            address(asset),
-            address(rewardToken)
-        );
+        uint256 aR = rewards.accrued(alice, address(asset), address(rewardToken));
         uint256 bR = rewards.accrued(bob, address(asset), address(rewardToken));
-        uint256 cR = rewards.accrued(
-            charlie,
-            address(asset),
-            address(rewardToken)
-        );
+        uint256 cR = rewards.accrued(charlie, address(asset), address(rewardToken));
 
         uint256 total = aR + bR + cR;
         assertGt(total, 0, "Total rewards > 0");
@@ -338,12 +290,7 @@ contract KaskadActivityTrackerTwabTest is Test {
         asset.setTotalSupply(1_000_100 ether);
 
         vm.prank(address(rewards));
-        tracker.handleAction(
-            address(asset),
-            attacker,
-            1_000_100 ether,
-            1_000_000 ether
-        );
+        tracker.handleAction(address(asset), attacker, 1_000_100 ether, 1_000_000 ether);
 
         // Attacker immediately withdraws (same block timestamp)
         asset.setBalance(attacker, 0);
@@ -366,23 +313,11 @@ contract KaskadActivityTrackerTwabTest is Test {
         tracker.closeUserEpochs(assets, alice);
         tracker.closeUserEpochs(assets, attacker);
 
-        uint256 aliceRewards = rewards.accrued(
-            alice,
-            address(asset),
-            address(rewardToken)
-        );
-        uint256 attackerRewards = rewards.accrued(
-            attacker,
-            address(asset),
-            address(rewardToken)
-        );
+        uint256 aliceRewards = rewards.accrued(alice, address(asset), address(rewardToken));
+        uint256 attackerRewards = rewards.accrued(attacker, address(asset), address(rewardToken));
 
         // Attacker TWAB = 0 (deposited and withdrew in same block)
-        assertEq(
-            attackerRewards,
-            0,
-            "Flash-deposit attacker should get zero rewards"
-        );
+        assertEq(attackerRewards, 0, "Flash-deposit attacker should get zero rewards");
         assertGt(aliceRewards, 0, "Alice should get all rewards");
     }
 }
@@ -410,9 +345,7 @@ contract TwabMockStrategy is IKaskadStrategy {
 
     function syncParticipation(address) external override {}
 
-    function userEpochState(
-        address user
-    )
+    function userEpochState(address user)
         external
         view
         override
@@ -423,17 +356,11 @@ contract TwabMockStrategy is IKaskadStrategy {
         return (0, 0, 0, s, b, 0, s != 0, b != 0);
     }
 
-    function isEligibleSupplier(
-        address user,
-        uint256
-    ) external view override returns (bool) {
+    function isEligibleSupplier(address user, uint256) external view override returns (bool) {
         return supplierEligibleSinceMap[user] != 0;
     }
 
-    function isEligibleBorrower(
-        address user,
-        uint256
-    ) external view override returns (bool) {
+    function isEligibleBorrower(address user, uint256) external view override returns (bool) {
         return borrowerEligibleSinceMap[user] != 0;
     }
 
@@ -441,40 +368,39 @@ contract TwabMockStrategy is IKaskadStrategy {
         return 0;
     }
     function notifyVote(address) external override {}
+
     function emissionSplitBps() external pure override returns (uint16) {
         return 0;
     }
+
     function cashflowToVotersBpsGov() external pure override returns (uint16) {
         return 0;
     }
-    function supplyAdjustmentShareBpsGov()
-        external
-        pure
-        override
-        returns (uint16)
-    {
+
+    function supplyAdjustmentShareBpsGov() external pure override returns (uint16) {
         return 0;
     }
+
     function coreFundingShareBpsGov() external pure override returns (uint16) {
         return 0;
     }
+
     function milestoneTvlVsVestedBps() external pure override returns (uint16) {
         return 0;
     }
-    function undistributedToNextEpochBps()
-        external
-        pure
-        override
-        returns (uint16)
-    {
+
+    function undistributedToNextEpochBps() external pure override returns (uint16) {
         return 0;
     }
+
     function getProtocolTVL() external pure override returns (uint256) {
         return 0;
     }
+
     function cachedTVL() external pure override returns (uint256) {
         return 0;
     }
+
     function supplierDepositMinUsd() external pure override returns (uint256) {
         return 100e8;
     }
@@ -497,10 +423,8 @@ contract TwabMockRewards {
         uint256 value;
     }
 
-    mapping(address => mapping(address => mapping(address => Accrued)))
-        public data;
-    mapping(uint256 => mapping(address => uint256))
-        public undistributedPerEpoch;
+    mapping(address => mapping(address => mapping(address => Accrued))) public data;
+    mapping(uint256 => mapping(address => uint256)) public undistributedPerEpoch;
     mapping(address => address) public rewardByAsset;
     mapping(address => uint8) public decByAsset;
     mapping(address => uint256) public indexByAsset;
@@ -510,16 +434,11 @@ contract TwabMockRewards {
         decByAsset[asset_] = dec;
     }
 
-    function getAssetAvailableRewardsCount(
-        address
-    ) external pure returns (uint256) {
+    function getAssetAvailableRewardsCount(address) external pure returns (uint256) {
         return 1;
     }
 
-    function getAssetReward(
-        address asset_,
-        uint256
-    ) external view returns (address) {
+    function getAssetReward(address asset_, uint256) external view returns (address) {
         return rewardByAsset[asset_];
     }
 
@@ -527,17 +446,11 @@ contract TwabMockRewards {
         return decByAsset[asset_];
     }
 
-    function getRewardIndex(
-        address asset_,
-        address
-    ) external view returns (uint256) {
+    function getRewardIndex(address asset_, address) external view returns (uint256) {
         return indexByAsset[asset_];
     }
 
-    function getCurrentRewardIndex(
-        address asset_,
-        address
-    ) external view returns (uint256) {
+    function getCurrentRewardIndex(address asset_, address) external view returns (uint256) {
         return indexByAsset[asset_];
     }
 
@@ -546,40 +459,27 @@ contract TwabMockRewards {
         address,
         uint256,
         uint256 /* epochEndTimestamp */
-    ) external returns (uint256) {
+    )
+        external
+        returns (uint256)
+    {
         indexByAsset[asset_] += 1e18;
         return indexByAsset[asset_];
     }
 
-    function recordAccruedReward(
-        address user,
-        address asset_,
-        address reward,
-        uint256 amount
-    ) external {
+    function recordAccruedReward(address user, address asset_, address reward, uint256 amount) external {
         data[user][asset_][reward].value += amount;
     }
 
-    function recordUndistributed(
-        uint256 epoch,
-        address reward,
-        uint256 amount
-    ) external {
+    function recordUndistributed(uint256 epoch, address reward, uint256 amount) external {
         undistributedPerEpoch[epoch][reward] += amount;
     }
 
-    function accrued(
-        address user,
-        address asset_,
-        address reward
-    ) external view returns (uint256) {
+    function accrued(address user, address asset_, address reward) external view returns (uint256) {
         return data[user][asset_][reward].value;
     }
 
-    function undistributed(
-        uint256 epoch,
-        address reward
-    ) external view returns (uint256) {
+    function undistributed(uint256 epoch, address reward) external view returns (uint256) {
         return undistributedPerEpoch[epoch][reward];
     }
 

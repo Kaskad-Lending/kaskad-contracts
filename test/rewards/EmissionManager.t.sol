@@ -30,13 +30,7 @@ contract EmissionManagerTest is Test {
         kskd = new ERC20Mintable("KSKD", "K", 18);
         kskd.mint(address(vault), 1_000_000 ether);
         strategy = new MockStrategyForEmission();
-        manager = new EmissionManager(
-            governor,
-            vault,
-            address(strategy),
-            address(kskd),
-            block.timestamp
-        );
+        manager = new EmissionManager(governor, vault, address(strategy), address(kskd), block.timestamp);
         manager.initialize(rewardsController);
         // Initialize vault with manager as emission manager
         vault.initialize(kskd, address(manager));

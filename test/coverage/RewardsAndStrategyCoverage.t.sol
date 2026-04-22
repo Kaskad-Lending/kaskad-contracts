@@ -5,25 +5,13 @@ import "forge-std/Test.sol";
 import {KaskadRewardsController} from "../../src/KaskadRewardsController.sol";
 import {KaskadStrategy} from "../../src/dao/KaskadStrategy.sol";
 import {IKaskadStrategy} from "../../src/interfaces/IKaskadStrategy.sol";
-import {
-    RewardsDataTypes
-} from "@aave-v3-origin/src/contracts/rewards/libraries/RewardsDataTypes.sol";
-import {
-    IScaledBalanceToken
-} from "@aave-v3-origin/src/contracts/interfaces/IScaledBalanceToken.sol";
-import {
-    IERC20Detailed
-} from "@aave-v3-origin/src/contracts/dependencies/openzeppelin/contracts/IERC20Detailed.sol";
-import {
-    IPoolAddressesProvider
-} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
-import {
-    IAaveOracle
-} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
+import {RewardsDataTypes} from "@aave-v3-origin/src/contracts/rewards/libraries/RewardsDataTypes.sol";
+import {IScaledBalanceToken} from "@aave-v3-origin/src/contracts/interfaces/IScaledBalanceToken.sol";
+import {IERC20Detailed} from "@aave-v3-origin/src/contracts/dependencies/openzeppelin/contracts/IERC20Detailed.sol";
+import {IPoolAddressesProvider} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
+import {IAaveOracle} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
 import {IPool} from "@aave-v3-origin/src/contracts/interfaces/IPool.sol";
-import {
-    DataTypes
-} from "@aave-v3-origin/src/contracts/protocol/libraries/types/DataTypes.sol";
+import {DataTypes} from "@aave-v3-origin/src/contracts/protocol/libraries/types/DataTypes.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {ERC20Mintable} from "../../src/mocks/ERC20Mintable.sol";
 import {KSKD} from "../../src/KSKD.sol";
@@ -49,9 +37,7 @@ contract MockScaledToken is IScaledBalanceToken {
         return balances[user];
     }
 
-    function getScaledUserBalanceAndSupply(
-        address user
-    ) external view returns (uint256, uint256) {
+    function getScaledUserBalanceAndSupply(address user) external view returns (uint256, uint256) {
         return (balances[user], supply);
     }
 
@@ -96,22 +82,8 @@ contract MockStrategyForRewards {
 }
 
 contract RewardsHarness is KaskadRewardsController {
-    constructor(
-        address em,
-        address oracle,
-        address strat,
-        address supply,
-        uint256 epochStartTimestamp,
-        address pauser
-    )
-        KaskadRewardsController(
-            em,
-            oracle,
-            strat,
-            supply,
-            epochStartTimestamp,
-            pauser
-        )
+    constructor(address em, address oracle, address strat, address supply, uint256 epochStartTimestamp, address pauser)
+        KaskadRewardsController(em, oracle, strat, supply, epochStartTimestamp, pauser)
     {}
 
     function seedAsset(
@@ -147,11 +119,7 @@ contract MockOracle is IAaveOracle {
         return prices[asset];
     }
 
-    function ADDRESSES_PROVIDER()
-        external
-        pure
-        returns (IPoolAddressesProvider)
-    {
+    function ADDRESSES_PROVIDER() external pure returns (IPoolAddressesProvider) {
         return IPoolAddressesProvider(address(0));
     }
 
@@ -159,11 +127,11 @@ contract MockOracle is IAaveOracle {
 
     function setFallbackOracle(address) external {}
 
-    function getAssetsPrices(
-        address[] calldata assets
-    ) external view returns (uint256[] memory) {
+    function getAssetsPrices(address[] calldata assets) external view returns (uint256[] memory) {
         uint256[] memory out = new uint256[](assets.length);
-        for (uint256 i; i < assets.length; i++) out[i] = prices[assets[i]];
+        for (uint256 i; i < assets.length; i++) {
+            out[i] = prices[assets[i]];
+        }
         return out;
     }
 
@@ -225,13 +193,7 @@ contract MockPool {
         return reserves;
     }
 
-    function getUserAccountData(
-        address
-    )
-        external
-        view
-        returns (uint256, uint256, uint256, uint256, uint256, uint256)
-    {
+    function getUserAccountData(address) external view returns (uint256, uint256, uint256, uint256, uint256, uint256) {
         return (collateral, debt, 0, 0, ltv, 0);
     }
 }
@@ -243,17 +205,11 @@ contract MockDataProvider {
     }
     mapping(address => ReserveTokens) public data;
 
-    function setReserveTokens(
-        address underlying,
-        address aToken,
-        address debt
-    ) external {
+    function setReserveTokens(address underlying, address aToken, address debt) external {
         data[underlying] = ReserveTokens(aToken, debt);
     }
 
-    function getReserveTokensAddresses(
-        address underlying
-    ) external view returns (address, address, address) {
+    function getReserveTokensAddresses(address underlying) external view returns (address, address, address) {
         ReserveTokens memory r = data[underlying];
         return (r.aToken, address(0), r.debt);
     }
@@ -378,15 +334,7 @@ contract RewardsControllerCoverageTest is Test {
         );
         controller.initialize(address(tracker));
         address asset = address(aToken);
-        controller.seedAsset(
-            asset,
-            address(reward),
-            6,
-            user,
-            100 ether,
-            1e18,
-            uint32(block.timestamp + 1000)
-        );
+        controller.seedAsset(asset, address(reward), 6, user, 100 ether, 1e18, uint32(block.timestamp + 1000));
         aToken.setBalance(user, 1e18, 2e18);
     }
 
@@ -428,12 +376,7 @@ contract RewardsControllerCoverageTest is Test {
         reward.mint(address(controller), 200 ether);
         address[] memory assets = new address[](1);
         assets[0] = address(aToken);
-        uint256 claimed = controller.claimRewards(
-            assets,
-            type(uint256).max,
-            address(this),
-            address(reward)
-        );
+        uint256 claimed = controller.claimRewards(assets, type(uint256).max, address(this), address(reward));
         // claim includes initial accrued (100 ether) + pending from _updateDataMultiple
         assertGe(claimed, 100 ether);
         assertEq(reward.balanceOf(address(this)), claimed);
@@ -444,8 +387,7 @@ contract RewardsControllerCoverageTest is Test {
         reward.mint(address(controller), 200 ether);
         address[] memory assets = new address[](1);
         assets[0] = address(aToken);
-        (address[] memory rewardsList, uint256[] memory amounts) = controller
-            .claimAllRewards(assets, address(this));
+        (address[] memory rewardsList, uint256[] memory amounts) = controller.claimAllRewards(assets, address(this));
         assertEq(rewardsList[0], address(reward));
         // claim includes initial accrued (100 ether) + pending from _updateDataMultiple
         assertGe(amounts[0], 100 ether);
@@ -477,91 +419,40 @@ contract StrategyCoverageTest is Test {
         data = new MockDataProvider();
         basket = new ERC20Mintable("B", "B", 18);
         underlying = new ERC20Mintable("U", "U", 18);
-        kskd = new KSKD(
-            "K",
-            "K",
-            address(this),
-            address(this),
-            address(this),
-            address(this)
-        );
+        kskd = new KSKD("K", "K", address(this), address(this), address(this), address(this));
         gov = new MockGovernor();
         aToken = new ERC20Mintable("a", "a", 18);
         debt = new ERC20Mintable("d", "d", 18);
         address[] memory reserves = new address[](1);
         reserves[0] = address(underlying);
         pool.setReserves(reserves);
-        data.setReserveTokens(
-            address(underlying),
-            address(aToken),
-            address(debt)
-        );
+        data.setReserveTokens(address(underlying), address(aToken), address(debt));
         oracle.setPrice(address(underlying), 2e8);
-        provider = new MockProvider(
-            address(oracle),
-            address(pool),
-            address(data)
-        );
-        strategy = new StrategyHarness(
-            basket,
-            kskd,
-            provider,
-            address(this),
-            block.timestamp
-        );
+        provider = new MockProvider(address(oracle), address(pool), address(data));
+        strategy = new StrategyHarness(basket, kskd, provider, address(this), block.timestamp);
         strategy.initialize(KaskadGovernor(address(gov)), address(0xBEEF));
         vm.prank(address(gov));
         strategy.applyDecision(DecisionParams.Decision.TVL_MIN_SUPPLY_USD, 1);
         vm.prank(address(gov));
-        strategy.applyDecision(
-            DecisionParams.Decision.TVL_MIN_SUPPLY_UPTIME_BPS,
-            1
-        );
+        strategy.applyDecision(DecisionParams.Decision.TVL_MIN_SUPPLY_UPTIME_BPS, 1);
         vm.prank(address(gov));
         strategy.applyDecision(DecisionParams.Decision.BORROWER_MIN_LTV_BPS, 1);
         vm.prank(address(gov));
-        strategy.applyDecision(
-            DecisionParams.Decision.BORROWER_MIN_UPTIME_BPS,
-            1
-        );
+        strategy.applyDecision(DecisionParams.Decision.BORROWER_MIN_UPTIME_BPS, 1);
     }
 
     function testApplyDecisionCoversAllBranches() public {
         vm.startPrank(address(gov));
         strategy.applyDecision(DecisionParams.Decision.TVL_MIN_SUPPLY_USD, 1);
-        strategy.applyDecision(
-            DecisionParams.Decision.TVL_MIN_SUPPLY_UPTIME_BPS,
-            200
-        );
-        strategy.applyDecision(
-            DecisionParams.Decision.BORROWER_MIN_LTV_BPS,
-            300
-        );
-        strategy.applyDecision(
-            DecisionParams.Decision.BORROWER_MIN_UPTIME_BPS,
-            400
-        );
-        strategy.applyDecision(
-            DecisionParams.Decision.EMISSION_SUPPLIERS_SHARE_BPS,
-            500
-        );
-        strategy.applyDecision(
-            DecisionParams.Decision.UNDISTRIBUTED_TO_NEXT_EPOCH_BPS,
-            600
-        );
-        strategy.applyDecision(
-            DecisionParams.Decision.DAO_TVL_INCENTIVES_SHARE_BPS,
-            700
-        );
+        strategy.applyDecision(DecisionParams.Decision.TVL_MIN_SUPPLY_UPTIME_BPS, 200);
+        strategy.applyDecision(DecisionParams.Decision.BORROWER_MIN_LTV_BPS, 300);
+        strategy.applyDecision(DecisionParams.Decision.BORROWER_MIN_UPTIME_BPS, 400);
+        strategy.applyDecision(DecisionParams.Decision.EMISSION_SUPPLIERS_SHARE_BPS, 500);
+        strategy.applyDecision(DecisionParams.Decision.UNDISTRIBUTED_TO_NEXT_EPOCH_BPS, 600);
+        strategy.applyDecision(DecisionParams.Decision.DAO_TVL_INCENTIVES_SHARE_BPS, 700);
         strategy.applyDecision(DecisionParams.Decision.DAO_BURN_SHARE_BPS, 800);
-        strategy.applyDecision(
-            DecisionParams.Decision.DAO_KASPA_CORE_SHARE_BPS,
-            900
-        );
-        strategy.applyDecision(
-            DecisionParams.Decision.MILESTONE_TVL_VS_VESTED_SHARE_BPS,
-            1000
-        );
+        strategy.applyDecision(DecisionParams.Decision.DAO_KASPA_CORE_SHARE_BPS, 900);
+        strategy.applyDecision(DecisionParams.Decision.MILESTONE_TVL_VS_VESTED_SHARE_BPS, 1000);
         vm.stopPrank();
     }
 
@@ -572,12 +463,8 @@ contract StrategyCoverageTest is Test {
         vm.prank(tracker);
         strategy.syncParticipation(address(this));
         vm.warp(block.timestamp + 2 hours);
-        assertTrue(
-            strategy.isEligibleSupplier(address(this), gov.currentEpoch())
-        );
-        assertTrue(
-            strategy.isEligibleBorrower(address(this), gov.currentEpoch())
-        );
+        assertTrue(strategy.isEligibleSupplier(address(this), gov.currentEpoch()));
+        assertTrue(strategy.isEligibleBorrower(address(this), gov.currentEpoch()));
     }
 
     function testTotalCollateralAndDebtBase() public {

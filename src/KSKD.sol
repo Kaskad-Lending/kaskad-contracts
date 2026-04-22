@@ -14,9 +14,9 @@ contract KSKD is ERC20 {
         address teamVesting,
         address ecosystemTreasury
     ) ERC20(name_, symbol_) {
-        _mint(emissionVault, (TOTAL_SUPPLY * 39) / 100);       // 39%
+        _mint(emissionVault, (TOTAL_SUPPLY * 39) / 100); // 39%
         _mint(communityTreasury, (TOTAL_SUPPLY * 2326) / 10000); // 23.26%
-        _mint(teamVesting, (TOTAL_SUPPLY * 125) / 1000);         // 12.5%
+        _mint(teamVesting, (TOTAL_SUPPLY * 125) / 1000); // 12.5%
         _mint(ecosystemTreasury, (TOTAL_SUPPLY * 2524) / 10000); // 25.24% (was 17.74% + 7.5% from team reduction)
     }
 

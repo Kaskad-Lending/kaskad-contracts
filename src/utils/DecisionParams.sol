@@ -63,14 +63,12 @@ abstract contract DecisionParams {
     uint16 constant MILESTONE_TVL_VS_VESTED_SHARE_BPS_MAX = 6500; // 65%
 
     // ============ Packed Range Values (MIN in lower 16 bits, MAX in upper 16 bits) ============
-    uint32 constant TVL_MIN_SUPPLY_USD_RANGE =
-        (uint32(TVL_MIN_SUPPLY_USD_MAX) << 16) | TVL_MIN_SUPPLY_USD_MIN;
+    uint32 constant TVL_MIN_SUPPLY_USD_RANGE = (uint32(TVL_MIN_SUPPLY_USD_MAX) << 16) | TVL_MIN_SUPPLY_USD_MIN;
 
     uint32 constant TVL_MIN_SUPPLY_UPTIME_BPS_RANGE =
         (uint32(TVL_MIN_SUPPLY_UPTIME_BPS_MAX) << 16) | TVL_MIN_SUPPLY_UPTIME_BPS_MIN;
 
-    uint32 constant BORROWER_MIN_LTV_BPS_RANGE =
-        (uint32(BORROWER_MIN_LTV_BPS_MAX) << 16) | BORROWER_MIN_LTV_BPS_MIN;
+    uint32 constant BORROWER_MIN_LTV_BPS_RANGE = (uint32(BORROWER_MIN_LTV_BPS_MAX) << 16) | BORROWER_MIN_LTV_BPS_MIN;
 
     uint32 constant BORROWER_MIN_UPTIME_BPS_RANGE =
         (uint32(BORROWER_MIN_UPTIME_BPS_MAX) << 16) | BORROWER_MIN_UPTIME_BPS_MIN;
@@ -84,8 +82,7 @@ abstract contract DecisionParams {
     uint32 constant DAO_TVL_INCENTIVES_SHARE_BPS_RANGE =
         (uint32(DAO_TVL_INCENTIVES_SHARE_BPS_MAX) << 16) | DAO_TVL_INCENTIVES_SHARE_BPS_MIN;
 
-    uint32 constant DAO_BURN_SHARE_BPS_RANGE =
-        (uint32(DAO_BURN_SHARE_BPS_MAX) << 16) | DAO_BURN_SHARE_BPS_MIN;
+    uint32 constant DAO_BURN_SHARE_BPS_RANGE = (uint32(DAO_BURN_SHARE_BPS_MAX) << 16) | DAO_BURN_SHARE_BPS_MIN;
 
     uint32 constant DAO_KASPA_CORE_SHARE_BPS_RANGE =
         (uint32(DAO_KASPA_CORE_SHARE_BPS_MAX) << 16) | DAO_KASPA_CORE_SHARE_BPS_MIN;
@@ -96,35 +93,15 @@ abstract contract DecisionParams {
     uint32[11] public decisionRanges;
 
     constructor() {
-        decisionRanges[
-            uint256(Decision.TVL_MIN_SUPPLY_USD)
-        ] = TVL_MIN_SUPPLY_USD_RANGE;
-        decisionRanges[
-            uint256(Decision.TVL_MIN_SUPPLY_UPTIME_BPS)
-        ] = TVL_MIN_SUPPLY_UPTIME_BPS_RANGE;
-        decisionRanges[
-            uint256(Decision.BORROWER_MIN_LTV_BPS)
-        ] = BORROWER_MIN_LTV_BPS_RANGE;
-        decisionRanges[
-            uint256(Decision.BORROWER_MIN_UPTIME_BPS)
-        ] = BORROWER_MIN_UPTIME_BPS_RANGE;
-        decisionRanges[
-            uint256(Decision.EMISSION_SUPPLIERS_SHARE_BPS)
-        ] = EMISSION_SUPPLIERS_SHARE_BPS_RANGE;
-        decisionRanges[
-            uint256(Decision.UNDISTRIBUTED_TO_NEXT_EPOCH_BPS)
-        ] = UNDISTRIBUTED_TO_NEXT_EPOCH_BPS_RANGE;
-        decisionRanges[
-            uint256(Decision.DAO_TVL_INCENTIVES_SHARE_BPS)
-        ] = DAO_TVL_INCENTIVES_SHARE_BPS_RANGE;
-        decisionRanges[
-            uint256(Decision.DAO_BURN_SHARE_BPS)
-        ] = DAO_BURN_SHARE_BPS_RANGE;
-        decisionRanges[
-            uint256(Decision.DAO_KASPA_CORE_SHARE_BPS)
-        ] = DAO_KASPA_CORE_SHARE_BPS_RANGE;
-        decisionRanges[
-            uint256(Decision.MILESTONE_TVL_VS_VESTED_SHARE_BPS)
-        ] = MILESTONE_TVL_VS_VESTED_SHARE_BPS_RANGE;
+        decisionRanges[uint256(Decision.TVL_MIN_SUPPLY_USD)] = TVL_MIN_SUPPLY_USD_RANGE;
+        decisionRanges[uint256(Decision.TVL_MIN_SUPPLY_UPTIME_BPS)] = TVL_MIN_SUPPLY_UPTIME_BPS_RANGE;
+        decisionRanges[uint256(Decision.BORROWER_MIN_LTV_BPS)] = BORROWER_MIN_LTV_BPS_RANGE;
+        decisionRanges[uint256(Decision.BORROWER_MIN_UPTIME_BPS)] = BORROWER_MIN_UPTIME_BPS_RANGE;
+        decisionRanges[uint256(Decision.EMISSION_SUPPLIERS_SHARE_BPS)] = EMISSION_SUPPLIERS_SHARE_BPS_RANGE;
+        decisionRanges[uint256(Decision.UNDISTRIBUTED_TO_NEXT_EPOCH_BPS)] = UNDISTRIBUTED_TO_NEXT_EPOCH_BPS_RANGE;
+        decisionRanges[uint256(Decision.DAO_TVL_INCENTIVES_SHARE_BPS)] = DAO_TVL_INCENTIVES_SHARE_BPS_RANGE;
+        decisionRanges[uint256(Decision.DAO_BURN_SHARE_BPS)] = DAO_BURN_SHARE_BPS_RANGE;
+        decisionRanges[uint256(Decision.DAO_KASPA_CORE_SHARE_BPS)] = DAO_KASPA_CORE_SHARE_BPS_RANGE;
+        decisionRanges[uint256(Decision.MILESTONE_TVL_VS_VESTED_SHARE_BPS)] = MILESTONE_TVL_VS_VESTED_SHARE_BPS_RANGE;
     }
 }

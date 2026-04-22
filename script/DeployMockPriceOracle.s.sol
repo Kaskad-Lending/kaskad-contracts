@@ -7,13 +7,10 @@ import {console} from "forge-std/console.sol";
 
 contract DeployMockPriceOracle is Environment {
     function run() external {
-        uint deployerKey = vm.envUint("DEPLOYER_KEY");
+        uint256 deployerKey = vm.envUint("DEPLOYER_KEY");
         bool verbose = vm.envOr("VERBOSE", false);
 
-        console.log(
-            "[Kaskad] DeployMockPriceOracle starting (chainId=%s)",
-            block.chainid
-        );
+        console.log("[Kaskad] DeployMockPriceOracle starting (chainId=%s)", block.chainid);
         vm.startBroadcast(deployerKey);
 
         address mockPriceOracle = address(new MockPriceOracle());

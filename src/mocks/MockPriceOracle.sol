@@ -7,7 +7,7 @@ import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 contract MockPriceOracle is AccessControl {
     mapping(address => Aggregator) public aggregators;
 
-    event SetPrice(address indexed tokenAddress, uint indexed price);
+    event SetPrice(address indexed tokenAddress, uint256 indexed price);
 
     bytes32 public constant OPERATOR_ROLE = keccak256("OPERATOR");
 
@@ -18,10 +18,7 @@ contract MockPriceOracle is AccessControl {
         _setRoleAdmin(DEFAULT_ADMIN_ROLE, DEFAULT_ADMIN_ROLE);
     }
 
-    function setPrice(
-        address token,
-        uint price
-    ) external onlyRole(OPERATOR_ROLE) {
+    function setPrice(address token, uint256 price) external onlyRole(OPERATOR_ROLE) {
         emit SetPrice(token, price);
 
         Aggregator aggregator = aggregators[token];
@@ -35,9 +32,7 @@ contract MockPriceOracle is AccessControl {
         aggregator.setLatestAnswer(price);
     }
 
-    function removeAggregator(
-        address token
-    ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+    function removeAggregator(address token) external onlyRole(DEFAULT_ADMIN_ROLE) {
         delete aggregators[token];
     }
 }

@@ -18,10 +18,10 @@ contract KSKDTest is Test {
     function testConstructorMintAllocation() public {
         uint256 supply = token.TOTAL_SUPPLY();
         assertEq(token.totalSupply(), supply);
-        assertEq(token.balanceOf(emissionVault), (supply * 39) / 100);      // 39%
-        assertEq(token.balanceOf(community), (supply * 2326) / 10000);      // 23.26%
-        assertEq(token.balanceOf(team), (supply * 125) / 1000);             // 12.5%
-        assertEq(token.balanceOf(ecosystem), (supply * 2524) / 10000);      // 25.24%
+        assertEq(token.balanceOf(emissionVault), (supply * 39) / 100); // 39%
+        assertEq(token.balanceOf(community), (supply * 2326) / 10000); // 23.26%
+        assertEq(token.balanceOf(team), (supply * 125) / 1000); // 12.5%
+        assertEq(token.balanceOf(ecosystem), (supply * 2524) / 10000); // 25.24%
     }
 
     function testBurn() public {

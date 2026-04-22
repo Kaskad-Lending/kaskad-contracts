@@ -21,15 +21,7 @@ contract DaoRevenueSplitterTest is BaseTest {
         toks[0] = address(token18);
         basket = new Basket4626("Basket", "BASK", toks, oracle, adminAddr);
         oracle.setAssetPrice(address(token18), 1e8);
-        splitter = new DaoRevenueSplitter(
-            basket,
-            adminAddr,
-            treasuryAddr,
-            coreWallet,
-            supplyAdjustmentAddr,
-            6000,
-            500
-        );
+        splitter = new DaoRevenueSplitter(basket, adminAddr, treasuryAddr, coreWallet, supplyAdjustmentAddr, 6000, 500);
         strategy = new MockStrategyShares();
         token18.mint(address(this), 100 ether);
         token18.approve(address(basket), type(uint256).max);
@@ -52,24 +44,14 @@ contract DaoRevenueSplitterTest is BaseTest {
         uint256 amount = basket.balanceOf(address(this)) / 2;
         basket.approve(address(splitter), amount);
         splitter.split(amount, receiver);
-        assertEq(
-            basket.balanceOf(receiver),
-            (amount * strategy.cashflowToVotersBpsGov()) / 10000
-        );
+        assertEq(basket.balanceOf(receiver), (amount * strategy.cashflowToVotersBpsGov()) / 10000);
         uint256 leftover = basket.balanceOf(address(splitter));
         assertEq(leftover, 0);
     }
 
     function testSplitRevertsWithoutStrategy() public {
-        DaoRevenueSplitter fresh = new DaoRevenueSplitter(
-            basket,
-            address(this),
-            treasuryAddr,
-            coreWallet,
-            supplyAdjustmentAddr,
-            5000,
-            500
-        );
+        DaoRevenueSplitter fresh =
+            new DaoRevenueSplitter(basket, address(this), treasuryAddr, coreWallet, supplyAdjustmentAddr, 5000, 500);
         basket.approve(address(fresh), 100);
         vm.expectRevert(DaoRevenueSplitter.ZeroAddress.selector);
         fresh.split(100, receiver);
@@ -80,10 +62,7 @@ contract DaoRevenueSplitterTest is BaseTest {
         uint256 amount = basket.balanceOf(address(this)) / 2;
         basket.approve(address(splitter), amount);
         splitter.split(amount, receiver);
-        assertEq(
-            basket.balanceOf(receiver),
-            (amount * strategy.cashflowToVotersBpsGov()) / 10000
-        );
+        assertEq(basket.balanceOf(receiver), (amount * strategy.cashflowToVotersBpsGov()) / 10000);
     }
 
     function testSetCashflowUnauthorized() public {
@@ -108,44 +87,18 @@ contract DaoRevenueSplitterTest is BaseTest {
         uint256 amount = basket.balanceOf(address(this)) / 2;
         basket.approve(address(splitter), amount);
 
-        uint256 expectedVoters = (amount * strategy.cashflowToVotersBpsGov()) /
-            10000;
-        uint256 expectedBuyback = (amount *
-            strategy.supplyAdjustmentShareBpsGov()) / 10000;
-        uint256 expectedCore = (amount * strategy.coreFundingShareBpsGov()) /
-            10000;
-        uint256 expectedTreasury = amount -
-            expectedVoters -
-            expectedBuyback -
-            expectedCore;
+        uint256 expectedVoters = (amount * strategy.cashflowToVotersBpsGov()) / 10000;
+        uint256 expectedBuyback = (amount * strategy.supplyAdjustmentShareBpsGov()) / 10000;
+        uint256 expectedCore = (amount * strategy.coreFundingShareBpsGov()) / 10000;
+        uint256 expectedTreasury = amount - expectedVoters - expectedBuyback - expectedCore;
 
         splitter.split(amount, receiver);
 
-        assertEq(
-            basket.balanceOf(receiver),
-            expectedVoters,
-            "Voters share mismatch"
-        );
-        assertEq(
-            basket.balanceOf(supplyAdjustmentAddr),
-            expectedBuyback,
-            "Buyback share mismatch"
-        );
-        assertEq(
-            basket.balanceOf(coreWallet),
-            expectedCore,
-            "Core share mismatch"
-        );
-        assertEq(
-            basket.balanceOf(treasuryAddr),
-            expectedTreasury,
-            "Treasury share mismatch"
-        );
-        assertEq(
-            basket.balanceOf(address(splitter)),
-            0,
-            "Splitter should have no remaining balance"
-        );
+        assertEq(basket.balanceOf(receiver), expectedVoters, "Voters share mismatch");
+        assertEq(basket.balanceOf(supplyAdjustmentAddr), expectedBuyback, "Buyback share mismatch");
+        assertEq(basket.balanceOf(coreWallet), expectedCore, "Core share mismatch");
+        assertEq(basket.balanceOf(treasuryAddr), expectedTreasury, "Treasury share mismatch");
+        assertEq(basket.balanceOf(address(splitter)), 0, "Splitter should have no remaining balance");
     }
 
     function testSetSupplyAdjustment() public {
@@ -227,15 +180,8 @@ contract DaoRevenueSplitterOverflowTest is BaseTest {
         toks[0] = address(token18);
         basket = new Basket4626("Basket", "BASK", toks, oracle, address(this));
         oracle.setAssetPrice(address(token18), 1e8);
-        splitter = new DaoRevenueSplitter(
-            basket,
-            address(this),
-            treasuryAddr,
-            coreWallet,
-            supplyAdjustmentAddr,
-            6000,
-            500
-        );
+        splitter =
+            new DaoRevenueSplitter(basket, address(this), treasuryAddr, coreWallet, supplyAdjustmentAddr, 6000, 500);
         strategy = new MockStrategyOverflow();
         splitter.initialize(address(strategy));
 
@@ -261,42 +207,15 @@ contract DaoRevenueSplitterOverflowTest is BaseTest {
         uint256 expectedVoters = (amount * 8000) / totalBps;
         uint256 expectedBuyback = (amount * 2000) / totalBps;
         uint256 expectedCore = (amount * 750) / totalBps;
-        uint256 expectedTreasury = amount -
-            expectedVoters -
-            expectedBuyback -
-            expectedCore;
+        uint256 expectedTreasury = amount - expectedVoters - expectedBuyback - expectedCore;
 
-        assertEq(
-            basket.balanceOf(receiver),
-            expectedVoters,
-            "Voters share mismatch"
-        );
-        assertEq(
-            basket.balanceOf(supplyAdjustmentAddr),
-            expectedBuyback,
-            "Buyback share mismatch"
-        );
-        assertEq(
-            basket.balanceOf(coreWallet),
-            expectedCore,
-            "Core share mismatch"
-        );
-        assertEq(
-            basket.balanceOf(treasuryAddr),
-            expectedTreasury,
-            "Treasury gets remainder"
-        );
-        assertEq(
-            basket.balanceOf(address(splitter)),
-            0,
-            "Splitter should have no remaining balance"
-        );
+        assertEq(basket.balanceOf(receiver), expectedVoters, "Voters share mismatch");
+        assertEq(basket.balanceOf(supplyAdjustmentAddr), expectedBuyback, "Buyback share mismatch");
+        assertEq(basket.balanceOf(coreWallet), expectedCore, "Core share mismatch");
+        assertEq(basket.balanceOf(treasuryAddr), expectedTreasury, "Treasury gets remainder");
+        assertEq(basket.balanceOf(address(splitter)), 0, "Splitter should have no remaining balance");
 
         // Treasury should be minimal (just rounding dust)
-        assertLt(
-            expectedTreasury,
-            10,
-            "Treasury should be near zero in overflow case"
-        );
+        assertLt(expectedTreasury, 10, "Treasury should be near zero in overflow case");
     }
 }

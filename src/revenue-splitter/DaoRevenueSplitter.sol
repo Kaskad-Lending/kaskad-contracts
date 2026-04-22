@@ -11,13 +11,7 @@ import {Basket4626} from "../utils/Basket4626.sol";
 import {DecisionParams} from "../utils/DecisionParams.sol";
 import {IKaskadStrategy} from "../interfaces/IKaskadStrategy.sol";
 
-contract DaoRevenueSplitter is
-    Initializable,
-    ReentrancyGuard,
-    Pausable,
-    AccessControl,
-    DecisionParams
-{
+contract DaoRevenueSplitter is Initializable, ReentrancyGuard, Pausable, AccessControl, DecisionParams {
     using SafeERC20 for IERC20;
 
     error ZeroAddress();
@@ -26,11 +20,7 @@ contract DaoRevenueSplitter is
     error RangeOutOfBounds();
 
     event SplitExecuted(
-        uint256 amountIn,
-        uint256 toVoters,
-        uint256 toBuyback,
-        uint256 toTreasury,
-        uint256 toCoreFunding
+        uint256 amountIn, uint256 toVoters, uint256 toBuyback, uint256 toTreasury, uint256 toCoreFunding
     );
     event CashflowToVotersUpdated(uint16 bps);
     event CoreFundingUpdated(uint16 bps);
@@ -58,11 +48,7 @@ contract DaoRevenueSplitter is
         uint16 coreFundingBps_
     ) {
         if (address(basket_) == address(0)) revert ZeroAddress();
-        if (
-            admin_ == address(0) ||
-            treasury_ == address(0) ||
-            coreFundingWallet_ == address(0)
-        ) revert ZeroAddress();
+        if (admin_ == address(0) || treasury_ == address(0) || coreFundingWallet_ == address(0)) revert ZeroAddress();
         if (supplyAdjustment_ == address(0)) revert ZeroAddress();
 
         basket = basket_;
@@ -83,54 +69,38 @@ contract DaoRevenueSplitter is
     }
 
     function _setCashflowToVotersBps(uint16 bps) internal {
-        if (
-            bps < DAO_TVL_INCENTIVES_SHARE_BPS_MIN ||
-            bps > DAO_TVL_INCENTIVES_SHARE_BPS_MAX
-        ) revert RangeOutOfBounds();
+        if (bps < DAO_TVL_INCENTIVES_SHARE_BPS_MIN || bps > DAO_TVL_INCENTIVES_SHARE_BPS_MAX) revert RangeOutOfBounds();
         cashflowToVotersBps = bps;
         emit CashflowToVotersUpdated(bps);
     }
 
     function _setCoreFundingBps(uint16 bps) internal {
-        if (
-            bps < DAO_KASPA_CORE_SHARE_BPS_MIN ||
-            bps > DAO_KASPA_CORE_SHARE_BPS_MAX
-        ) revert RangeOutOfBounds();
+        if (bps < DAO_KASPA_CORE_SHARE_BPS_MIN || bps > DAO_KASPA_CORE_SHARE_BPS_MAX) revert RangeOutOfBounds();
         coreFundingBps = bps;
         emit CoreFundingUpdated(bps);
     }
 
-    function setCashflowToVotersBps(
-        uint16 bps
-    ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+    function setCashflowToVotersBps(uint16 bps) external onlyRole(DEFAULT_ADMIN_ROLE) {
         _setCashflowToVotersBps(bps);
     }
 
-    function setCoreFundingBps(
-        uint16 bps
-    ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+    function setCoreFundingBps(uint16 bps) external onlyRole(DEFAULT_ADMIN_ROLE) {
         _setCoreFundingBps(bps);
     }
 
-    function setCoreFundingWallet(
-        address wallet
-    ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+    function setCoreFundingWallet(address wallet) external onlyRole(DEFAULT_ADMIN_ROLE) {
         if (wallet == address(0)) revert ZeroAddress();
         coreFundingWallet = wallet;
         emit CoreFundingWalletUpdated(wallet);
     }
 
-    function setTreasury(
-        address treasury_
-    ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+    function setTreasury(address treasury_) external onlyRole(DEFAULT_ADMIN_ROLE) {
         if (treasury_ == address(0)) revert ZeroAddress();
         treasury = treasury_;
         emit TreasuryUpdated(treasury_);
     }
 
-    function setSupplyAdjustment(
-        address supplyAdjustment_
-    ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+    function setSupplyAdjustment(address supplyAdjustment_) external onlyRole(DEFAULT_ADMIN_ROLE) {
         if (supplyAdjustment_ == address(0)) revert ZeroAddress();
         supplyAdjustment = supplyAdjustment_;
         emit SupplyAdjustmentUpdated(supplyAdjustment_);
@@ -139,19 +109,12 @@ contract DaoRevenueSplitter is
     /// @notice Split incoming Basket tokens according to strategy parameters
     /// @param basketShares Amount of Basket tokens to split
     /// @param receiver Address to receive voter share (Basket tokens)
-    function split(
-        uint256 basketShares,
-        address receiver
-    ) external nonReentrant whenNotPaused {
+    function split(uint256 basketShares, address receiver) external nonReentrant whenNotPaused {
         if (basketShares == 0) revert ZeroAmount();
         if (receiver == address(0)) revert ZeroReceiver();
         if (address(strategy) == address(0)) revert ZeroAddress();
 
-        IERC20(address(basket)).safeTransferFrom(
-            msg.sender,
-            address(this),
-            basketShares
-        );
+        IERC20(address(basket)).safeTransferFrom(msg.sender, address(this), basketShares);
 
         uint16 votersBps = strategy.cashflowToVotersBpsGov();
         uint16 buybackBps = strategy.supplyAdjustmentShareBpsGov();
@@ -183,13 +146,7 @@ contract DaoRevenueSplitter is
             IERC20(address(basket)).safeTransfer(coreFundingWallet, toCore);
         }
 
-        emit SplitExecuted(
-            basketShares,
-            toVoters,
-            toBuyback,
-            toTreasury,
-            toCore
-        );
+        emit SplitExecuted(basketShares, toVoters, toBuyback, toTreasury, toCore);
     }
 
     // ============ Emergency Pause ============
