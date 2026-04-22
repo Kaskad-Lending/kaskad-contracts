@@ -82,9 +82,15 @@ contract MockStrategyForRewards {
 }
 
 contract RewardsHarness is KaskadRewardsController {
-    constructor(address em, address oracle, address strat, address supply, uint256 epochStartTimestamp, address pauser)
-        KaskadRewardsController(em, oracle, strat, supply, epochStartTimestamp, pauser)
-    {}
+    constructor(
+        address em,
+        address oracle,
+        address strat,
+        address supply,
+        uint256 epochStartTimestamp,
+        uint256 epochDuration,
+        address pauser
+    ) KaskadRewardsController(em, oracle, strat, supply, epochStartTimestamp, epochDuration, pauser) {}
 
     function seedAsset(
         address asset,
@@ -305,8 +311,9 @@ contract StrategyHarness is KaskadStrategy {
         KSKD kskd,
         IPoolAddressesProvider provider,
         address timelock,
-        uint256 epochStartTimestamp
-    ) KaskadStrategy(basket, kskd, provider, timelock, epochStartTimestamp) {}
+        uint256 epochStartTimestamp,
+        uint256 epochDuration
+    ) KaskadStrategy(basket, kskd, provider, timelock, epochStartTimestamp, epochDuration) {}
 }
 
 contract RewardsControllerCoverageTest is Test {
@@ -317,6 +324,8 @@ contract RewardsControllerCoverageTest is Test {
     MockScaledToken internal aToken;
     ERC20Mintable internal reward;
     address internal user = address(this);
+    uint256 internal lastRolloverEpoch;
+    uint256 internal lastRolloverAmount;
 
     function setUp() public {
         tracker = new MockActivityTracker();
@@ -330,6 +339,7 @@ contract RewardsControllerCoverageTest is Test {
             address(strategy),
             address(supplyAdj),
             block.timestamp,
+            30 days,
             address(this)
         );
         controller.initialize(address(tracker));
@@ -338,37 +348,35 @@ contract RewardsControllerCoverageTest is Test {
         aToken.setBalance(user, 1e18, 2e18);
     }
 
-    function testRecycleUndistributedSplitAndBurn() public {
-        reward.mint(address(controller), 1 ether);
+    function testSyncEpochsSplitsAndBurnsFinishedBucket() public {
         vm.prank(address(tracker));
-        controller.recordUndistributed(0, address(reward), 1 ether);
+        controller.recordUndistributed(address(supplyAdj), 1 ether);
         vm.warp(block.timestamp + 31 days);
-        controller.recycleUndistributed(0, address(reward));
+        controller.syncEpochs();
         assertEq(supplyAdj.burned(), 0.5 ether);
-        assertGt(controller.recycledAmountPerEpoch(0, address(reward)), 0);
+        assertEq(controller.getUndistributed(0, address(supplyAdj)), 0);
+        assertEq(controller.getRecycledForEpoch(1, address(supplyAdj)), 0.5 ether);
+        assertEq(lastRolloverEpoch, 1);
+        assertEq(lastRolloverAmount, 0.5 ether);
     }
 
-    function testRecycleUndistributedRevertsWhenEpochActive() public {
-        vm.prank(address(tracker));
-        controller.recordUndistributed(1, address(reward), 1);
-        vm.expectRevert(KaskadRewardsController.EpochNotFinished.selector);
-        controller.recycleUndistributed(1, address(reward));
-    }
-
-    function testRecycleUndistributedRevertsNothing() public {
+    function testRecordUndistributedUsesCurrentEpochBucket() public {
         vm.warp(block.timestamp + 31 days);
-        vm.expectRevert(KaskadRewardsController.NothingToRecycle.selector);
-        controller.recycleUndistributed(0, address(reward));
+        vm.prank(address(tracker));
+        controller.recordUndistributed(address(supplyAdj), 1);
+        assertEq(controller.getUndistributed(1, address(supplyAdj)), 1);
+    }
+
+    function testSyncEpochsNoopsWhenNothingFinished() public {
+        controller.syncEpochs();
+        vm.warp(block.timestamp + 31 days);
+        controller.syncEpochs();
+        assertEq(controller.nextEpochToProcess(), 1);
     }
 
     function testUpdateRewardIndexForTracker() public {
         vm.prank(address(tracker));
-        uint256 idx = controller.updateRewardIndexForTracker(
-            address(aToken),
-            address(reward),
-            1,
-            0 // no epoch clamping
-        );
+        uint256 idx = controller.updateRewardIndexForTracker(address(aToken), address(reward), 1, 0);
         assertGt(idx, 0);
     }
 
@@ -397,6 +405,15 @@ contract RewardsControllerCoverageTest is Test {
     function testHandleActionForwardsToTracker() public {
         controller.handleAction(address(this), 1, 1);
         assertTrue(tracker.handleCalled());
+    }
+
+    function updateEmissionWithRollover(uint256 epoch, uint256 amount) external {
+        lastRolloverEpoch = epoch;
+        lastRolloverAmount = amount;
+    }
+
+    function maybeDistributeEpoch(uint256) external pure returns (bool) {
+        return true;
     }
 }
 
@@ -429,7 +446,7 @@ contract StrategyCoverageTest is Test {
         data.setReserveTokens(address(underlying), address(aToken), address(debt));
         oracle.setPrice(address(underlying), 2e8);
         provider = new MockProvider(address(oracle), address(pool), address(data));
-        strategy = new StrategyHarness(basket, kskd, provider, address(this), block.timestamp);
+        strategy = new StrategyHarness(basket, kskd, provider, address(this), block.timestamp, 30 days);
         strategy.initialize(KaskadGovernor(address(gov)), address(0xBEEF));
         vm.prank(address(gov));
         strategy.applyDecision(DecisionParams.Decision.TVL_MIN_SUPPLY_USD, 1);

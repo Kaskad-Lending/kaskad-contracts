@@ -19,6 +19,7 @@ contract KaskadGovernor is ReentrancyGuard, AccessControl, DecisionParams, Epoch
     error AlreadyVoted();
     error ZeroWeight();
     error EpochTooEarly();
+    error MustFinalizePrevious();
     error EpochNotFinalized();
     error InvalidBounds();
     error InvalidDecision();
@@ -33,15 +34,15 @@ contract KaskadGovernor is ReentrancyGuard, AccessControl, DecisionParams, Epoch
         uint16 valueBps,
         uint256 weight
     );
+    event EpochHookFailed(uint256 indexed epoch, address indexed hook);
     event EpochFinalized(uint256 indexed epoch, uint16[10] decisions);
     event EmissionManagerSet(address indexed emissionManager);
-    event EpochHookFailed(uint256 indexed epoch, address indexed hook);
 
     struct GovernorDecisionParams {
         uint16 minBps;
         uint16 maxBps;
     }
-    uint256 constant VOTING_WINDOW = 7 days;
+    uint256 public immutable VOTING_WINDOW;
     IKaskadStrategy public immutable strategy;
 
     // Epoch hook targets (set via admin)
@@ -57,9 +58,9 @@ contract KaskadGovernor is ReentrancyGuard, AccessControl, DecisionParams, Epoch
 
     mapping(Decision => GovernorDecisionParams) private _decisionParams;
 
-    constructor(IKaskadStrategy strategy_, address admin_, uint256 epochStartTimestamp)
+    constructor(IKaskadStrategy strategy_, address admin_, uint256 epochStartTimestamp, uint256 epochDuration)
         DecisionParams()
-        EpochConfig(epochStartTimestamp)
+        EpochConfig(epochStartTimestamp, epochDuration)
     {
         if (address(strategy_) == address(0)) {
             revert StrategyZeroAddress();
@@ -70,6 +71,7 @@ contract KaskadGovernor is ReentrancyGuard, AccessControl, DecisionParams, Epoch
         }
 
         strategy = strategy_;
+        VOTING_WINDOW = DURATION / 4;
 
         _grantRole(DEFAULT_ADMIN_ROLE, admin_);
 
@@ -144,8 +146,12 @@ contract KaskadGovernor is ReentrancyGuard, AccessControl, DecisionParams, Epoch
 
     function finalizeEpoch(uint256 epoch) external nonReentrant returns (uint16[10] memory results) {
         uint256 current = currentEpoch();
-        if (current == 0 || epoch != current - 1) {
+        if (epoch >= current) {
             revert EpochTooEarly();
+        }
+
+        if (epoch > 0 && !epochFinalized[epoch - 1]) {
+            revert MustFinalizePrevious();
         }
 
         if (epochFinalized[epoch]) {
@@ -187,7 +193,6 @@ contract KaskadGovernor is ReentrancyGuard, AccessControl, DecisionParams, Epoch
     }
 
     /// @notice Execute post-finalization hooks
-    /// @dev FIX Issue #31: wrapped in try-catch so hook failure never blocks finalization
     function _executeEpochHooks(uint256 epoch) internal {
         if (emissionManager != address(0)) {
             try IEmissionManager(emissionManager).maybeDistributeEpoch(epoch) {}

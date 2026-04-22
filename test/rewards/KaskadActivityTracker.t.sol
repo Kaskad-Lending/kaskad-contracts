@@ -24,7 +24,9 @@ contract KaskadActivityTrackerTest is Test {
     function setUp() public {
         strategy = new MockStrategyEligibility();
         rewards = new MockRewardsForTracker();
-        tracker = new KaskadActivityTracker(strategy, KaskadRewardsController(address(rewards)), block.timestamp);
+        tracker = new KaskadActivityTracker(
+            strategy, KaskadRewardsController(address(rewards)), block.timestamp, EPOCH_DURATION
+        );
         rewardToken = new ERC20Mintable("R", "R", 18);
         asset = new MockScaledBalanceToken();
 
@@ -106,9 +108,8 @@ contract KaskadActivityTrackerTest is Test {
         uint256 accrued_ = rewards.accrued(user, address(asset), address(rewardToken));
         assertEq(accrued_, 0, "Ineligible user should not have accrued rewards");
 
-        // Check undistributed was recorded (epoch 1 has the rewards,
-        // epoch 0 has no rewards because userIndex was just initialized then)
-        uint256 undist = rewards.undistributed(1, address(rewardToken));
+        // Undistributed is recorded into the active epoch bucket at close time.
+        uint256 undist = rewards.undistributed(2, address(rewardToken));
         assertGt(undist, 0, "Should have undistributed rewards for epoch 1");
     }
 
@@ -366,6 +367,7 @@ contract MockRewardsForTracker {
     mapping(address => address) public rewardByAsset;
     mapping(address => uint8) public decByAsset;
     mapping(address => uint256) public indexByAsset;
+    uint256 internal immutable startTs = block.timestamp;
 
     function setAsset(address asset_, address reward, uint8 dec) external {
         rewardByAsset[asset_] = reward;
@@ -392,15 +394,7 @@ contract MockRewardsForTracker {
         return indexByAsset[asset_];
     }
 
-    function updateRewardIndexForTracker(
-        address asset_,
-        address,
-        uint256,
-        uint256 /* epochEndTimestamp */
-    )
-        external
-        returns (uint256)
-    {
+    function updateRewardIndexForTracker(address asset_, address, uint256, uint256) external returns (uint256) {
         indexByAsset[asset_] += 1e18;
         return indexByAsset[asset_];
     }
@@ -409,7 +403,8 @@ contract MockRewardsForTracker {
         data[user][asset_][reward].value += amount;
     }
 
-    function recordUndistributed(uint256 epoch, address reward, uint256 amount) external {
+    function recordUndistributed(address reward, uint256 amount) external {
+        uint256 epoch = (block.timestamp - startTs) / 30 days;
         undistributedPerEpoch[epoch][reward] += amount;
     }
 

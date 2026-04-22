@@ -103,6 +103,7 @@ contract StKSKDVault is ERC20, ReentrancyGuard, Pausable, Ownable {
                 entryTime[from] = oldEntry + timeLost;
             }
 
+            // Receiver: weighted average entryTime (mirrors stake() logic)
             uint256 toOldShares = balanceOf(to);
             if (toOldShares == 0 || entryTime[to] == 0) {
                 entryTime[to] = uint64(block.timestamp);

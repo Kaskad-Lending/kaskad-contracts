@@ -10,8 +10,8 @@ contract GrowthPoolTest is Test {
     MockGrowthStrategy internal strategy;
     MockTwapOracle internal twapOracle;
     MockCommunityReceiver internal receiver;
-    MockEmissionManager internal mockEmissionManager;
-    address internal rewards = address(0x99);
+    MockEmissionManagerForGrowthPool internal emissionManager;
+    MockRewardsControllerForGrowthPool internal rewardsController;
     GrowthPool internal pool;
     uint256 internal budget = 1_000_000 ether;
 
@@ -20,67 +20,28 @@ contract GrowthPoolTest is Test {
         strategy = new MockGrowthStrategy();
         twapOracle = new MockTwapOracle();
         receiver = new MockCommunityReceiver(kskd);
-        mockEmissionManager = new MockEmissionManager();
+        emissionManager = new MockEmissionManagerForGrowthPool();
+        rewardsController = new MockRewardsControllerForGrowthPool(address(emissionManager));
         pool = new GrowthPool(
             kskd,
             address(strategy),
             address(twapOracle),
-            rewards,
+            address(rewardsController),
             address(receiver),
-            address(mockEmissionManager),
             budget,
             block.timestamp,
-            address(this)
+            30 days
         );
         kskd.mint(address(pool), budget);
     }
 
-    function testReleaseRemainder() public {
-        // Release TGE first
-        pool.triggerTGE();
-
-        // Release all 17 monthly releases
-        for (uint8 i = 0; i < pool.MAX_MONTHLY_RELEASES(); i++) {
-            vm.warp(block.timestamp + 31 days);
-            pool.triggerMonthlyRelease(i);
-        }
-
-        uint256 released = pool.releasedTotal();
-        uint256 remainder = budget - released;
-        assertTrue(remainder > 0, "Should have remainder");
-
-        // Non-owner can't call
-        vm.prank(address(0xBEEF));
-        vm.expectRevert();
-        pool.releaseRemainder();
-
-        // Owner can call
-        pool.releaseRemainder();
-        assertEq(pool.releasedTotal(), budget, "All budget should be released");
-        assertEq(kskd.balanceOf(address(pool)), 0, "Pool should be empty");
-
-        // Can't call again
-        vm.expectRevert(GrowthPool.NothingToRelease.selector);
-        pool.releaseRemainder();
-    }
-
-    function testReleaseRemainderRequiresAllMonths() public {
-        // Only 1 month released — should revert
-        vm.warp(block.timestamp + 31 days);
-        pool.triggerMonthlyRelease(0);
-
-        vm.expectRevert(GrowthPool.MonthlyReleasesNotComplete.selector);
-        pool.releaseRemainder();
-    }
-
     function testTriggerTGE() public {
         uint256 expected = (budget * pool.TGE_RELEASE_BPS()) / 10000;
+        uint256 expectedTvl = (expected * strategy.milestoneTvlVsVestedBps()) / 10000;
         pool.triggerTGE();
-        uint256 toTvl = (expected * strategy.milestoneTvlVsVestedBps()) / 10000;
-        assertEq(receiver.lastAmount(), expected - toTvl);
-        assertEq(kskd.balanceOf(rewards), toTvl);
-        // FIX #23: verify EmissionManager was notified
-        assertEq(mockEmissionManager.lastNotifiedAmount(), toTvl, "EmissionManager should be notified with TVL share");
+        assertEq(receiver.lastAmount(), expected - expectedTvl);
+        assertEq(kskd.balanceOf(address(rewardsController)), expectedTvl);
+        assertEq(emissionManager.lastNotifiedAmount(), expectedTvl);
         vm.expectRevert(GrowthPool.AlreadyReleased.selector);
         pool.triggerTGE();
     }
@@ -190,10 +151,18 @@ contract MockCommunityReceiver {
     }
 }
 
-contract MockEmissionManager {
+contract MockRewardsControllerForGrowthPool {
+    address public immutable EMISSION_MANAGER;
+
+    constructor(address emissionManager_) {
+        EMISSION_MANAGER = emissionManager_;
+    }
+}
+
+contract MockEmissionManagerForGrowthPool {
     uint256 public lastNotifiedAmount;
 
     function notifyGrowthPoolReward(uint256 amount) external {
-        lastNotifiedAmount = amount;
+        lastNotifiedAmount += amount;
     }
 }

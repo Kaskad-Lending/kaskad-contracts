@@ -32,7 +32,7 @@ contract KaskadActivityTrackerIssue26Test is Test {
 
         rewards.setAsset(address(asset), REWARD, 18, startTs, EMISSION_PER_SECOND);
 
-        tracker = new KaskadActivityTracker(strategy, KaskadRewardsController(address(rewards)), startTs);
+        tracker = new KaskadActivityTracker(strategy, KaskadRewardsController(address(rewards)), startTs, EPOCH_DURATION);
     }
 
     function testMidEpochFirstDepositUsesEpochStartCache() public {
@@ -273,9 +273,7 @@ contract Issue26MockRewards {
         accruedByUser[user][asset][reward] += amount;
     }
 
-    function recordUndistributed(uint256 epoch, address reward, uint256 amount) external {
-        undistributedByEpoch[epoch][reward] += amount;
-    }
+    function recordUndistributed(address, uint256) external {}
 
     function accrued(address user, address asset, address reward) external view returns (uint256) {
         return accruedByUser[user][asset][reward];

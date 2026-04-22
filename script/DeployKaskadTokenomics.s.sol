@@ -71,8 +71,6 @@ import {KaskadTokenomicsReporter} from "./utils/KaskadTokenomicsReporter.sol";
  */
 contract DeployKaskadTokenomics is Script {
     // ============ Config ============
-    uint16 constant INITIAL_CASHFLOW_TO_VOTERS_BPS = 5000;
-    uint16 constant INITIAL_CORE_FUNDING_BPS = 500;
 
     // ============ Config ============
     struct DeployConfig {
@@ -85,6 +83,7 @@ contract DeployKaskadTokenomics is Script {
         address ecosystemTreasury;
         address coreFundingWallet;
         uint256 epochStartTimestamp;
+        uint256 epochDuration;
         bool verbose;
         bool simulateGov;
     }
@@ -156,6 +155,7 @@ contract DeployKaskadTokenomics is Script {
         // Epoch start timestamp: all contracts share this value for synchronized epochs
         // Can be set via EPOCH_START_TIMESTAMP env var, otherwise uses current block.timestamp
         cfg.epochStartTimestamp = vm.envOr("EPOCH_START_TIMESTAMP", block.timestamp);
+        cfg.epochDuration = vm.envOr("EPOCH_DURATION", uint256(30 days));
     }
 
     function _deployPhase1(Contracts memory c, DeployConfig memory cfg) internal {
@@ -165,7 +165,7 @@ contract DeployKaskadTokenomics is Script {
         address[] memory basketTokens = new address[](0);
         c.basket =
             new Basket4626("Kaskad DAO Basket", "KSKD-BASKET", basketTokens, IAaveOracle(cfg.oracle), c.teamMultisig);
-        c.emissionVault = new KSKDEmissionVault(cfg.epochStartTimestamp);
+        c.emissionVault = new KSKDEmissionVault(cfg.epochStartTimestamp, cfg.epochDuration);
     }
 
     function _deployPhase2(Contracts memory c, DeployConfig memory cfg) internal {
@@ -202,15 +202,21 @@ contract DeployKaskadTokenomics is Script {
             c.kskd,
             IPoolAddressesProvider(cfg.poolProvider),
             c.teamMultisig,
-            cfg.epochStartTimestamp
+            cfg.epochStartTimestamp,
+            cfg.epochDuration
         );
-        c.governor = new KaskadGovernor(c.strategy, c.teamMultisig, cfg.epochStartTimestamp);
+        c.governor = new KaskadGovernor(c.strategy, c.teamMultisig, cfg.epochStartTimestamp, cfg.epochDuration);
     }
 
     function _deployPhase4(Contracts memory c, DeployConfig memory cfg) internal {
         console.log("[phase] Rewards");
         c.emissionManager = new EmissionManager(
-            c.teamMultisig, c.emissionVault, address(c.strategy), address(c.kskd), cfg.epochStartTimestamp
+            c.teamMultisig,
+            c.emissionVault,
+            address(c.strategy),
+            address(c.kskd),
+            cfg.epochStartTimestamp,
+            cfg.epochDuration
         );
         c.rewardsController = new KaskadRewardsController(
             address(c.emissionManager),
@@ -218,9 +224,11 @@ contract DeployKaskadTokenomics is Script {
             address(c.strategy),
             address(c.kskd),
             cfg.epochStartTimestamp,
+            cfg.epochDuration,
             cfg.teamMultisig
         );
-        c.activityTracker = new KaskadActivityTracker(c.strategy, c.rewardsController, cfg.epochStartTimestamp);
+        c.activityTracker =
+            new KaskadActivityTracker(c.strategy, c.rewardsController, cfg.epochStartTimestamp, cfg.epochDuration);
         c.emissionManager.initialize(address(c.rewardsController));
     }
 
@@ -234,19 +242,12 @@ contract DeployKaskadTokenomics is Script {
             address(c.activityTracker),
             address(c.rewardsController),
             address(c.communityVesting),
-            address(c.emissionManager),
             growthBudget,
             cfg.epochStartTimestamp,
-            cfg.teamMultisig
+            cfg.epochDuration
         );
         c.daoSplitter = new DaoRevenueSplitter(
-            c.basket,
-            c.teamMultisig,
-            c.treasury,
-            cfg.coreFundingWallet,
-            address(c.supplyAdjustment),
-            INITIAL_CASHFLOW_TO_VOTERS_BPS,
-            INITIAL_CORE_FUNDING_BPS
+            c.basket, c.teamMultisig, c.treasury, cfg.coreFundingWallet, address(c.supplyAdjustment)
         );
     }
 
@@ -340,8 +341,8 @@ contract DeployKaskadTokenomics is Script {
 
         KaskadTokenomicsReporter.TokenomicsParams memory params;
         params.emissionSplitBps = c.emissionManager.emissionSplitBps();
-        params.cashflowToVotersBps = c.daoSplitter.cashflowToVotersBps();
-        params.coreFundingBps = c.daoSplitter.coreFundingBps();
+        params.cashflowToVotersBps = c.strategy.cashflowToVotersBpsGov();
+        params.coreFundingBps = c.strategy.coreFundingShareBpsGov();
         params.growthBudget = growthBudget;
 
         return reporter.writeJsonReportTokenomics(tc, params);
