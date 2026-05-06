@@ -10,7 +10,7 @@ import {DecisionParams} from "../../src/utils/DecisionParams.sol";
 import {ERC20Mintable} from "../../src/mocks/ERC20Mintable.sol";
 import {EpochConfig} from "../../src/config/kaskad/EpochConfig.sol";
 
-/// @title TWAB-specific tests for KaskadActivityTracker (Issue #39)
+/// @title TWAB-specific tests for KaskadActivityTracker
 /// @notice Tests cover: conservation invariant, last-minute deposit attack,
 ///         mid-epoch balance change, multi-user proportional distribution,
 ///         and flash-deposit attack prevention.

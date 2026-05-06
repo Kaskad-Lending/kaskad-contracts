@@ -352,7 +352,7 @@ contract LocalDeploy is Environment, UniswapV2Deployer, CoingeckoFFI {
             console.log("  Configured supplier:", sCount);
             console.log("  Configured borrower:", bCount);
 
-            // FIX C-18: Grant DISTRIBUTOR_ROLE to deployer, then distribute
+            // DISTRIBUTOR_ROLE → deployer, then distribute epoch 0.
             EmissionManager(emissionManager).grantRole(EmissionManager(emissionManager).DISTRIBUTOR_ROLE(), deployer);
             EmissionManager(emissionManager).maybeDistributeEpoch(0);
             console.log("  Distributed epoch 0 emission to RewardsController");

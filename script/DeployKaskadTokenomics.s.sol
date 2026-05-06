@@ -276,11 +276,11 @@ contract DeployKaskadTokenomics is Script {
         // RewardsController initialization
         c.rewardsController.initialize(address(c.activityTracker));
 
-        // FIX C-18: Grant DISTRIBUTOR_ROLE to authorized callers of maybeDistributeEpoch
+        // DISTRIBUTOR_ROLE → callers of maybeDistributeEpoch (governor + rewards controller).
         c.emissionManager.grantRole(c.emissionManager.DISTRIBUTOR_ROLE(), address(c.governor));
         c.emissionManager.grantRole(c.emissionManager.DISTRIBUTOR_ROLE(), address(c.rewardsController));
 
-        // FIX Issue #23: Grant GROWTH_POOL_ROLE to GrowthPool for notifyGrowthPoolReward
+        // GROWTH_POOL_ROLE → GrowthPool, for notifyGrowthPoolReward.
         c.emissionManager.grantRole(c.emissionManager.GROWTH_POOL_ROLE(), address(c.growthPool));
 
         vm.stopBroadcast();

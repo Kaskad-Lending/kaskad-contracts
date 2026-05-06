@@ -38,7 +38,6 @@ contract EmissionManagerTest is Test {
         manager.initialize(address(rewardsControllerMock));
         // Initialize vault with manager as emission manager
         vault.initialize(kskd, address(manager));
-        // FIX C-18: Grant DISTRIBUTOR_ROLE to test contract
         manager.grantRole(manager.DISTRIBUTOR_ROLE(), address(this));
         manager.grantRole(manager.GROWTH_POOL_ROLE(), address(this));
     }
@@ -50,7 +49,6 @@ contract EmissionManagerTest is Test {
     }
 
     function testDistributeEpochEmission() public {
-        // FIX C-18: Use maybeDistributeEpoch (distributeEpochEmission is now internal)
         manager.maybeDistributeEpoch(0);
         assertTrue(vault.epochClaimed(0));
         assertGt(vault.emittedTotal(), 0);

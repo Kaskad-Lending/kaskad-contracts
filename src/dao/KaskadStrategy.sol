@@ -69,8 +69,8 @@ contract KaskadStrategy is Initializable, ReentrancyGuard, AccessControl, IKaska
     /// @dev Prevents flash loan attacks - attacker cannot sync and vote in same tx
     uint256 public constant VOTING_COOLDOWN = 1 hours;
 
-    /// @notice FIX Issue #37: Minimum position change (in BPS) to trigger cooldown reset
-    /// @dev 100 BPS = 1%. Changes <= 1% do NOT reset the cooldown.
+    /// @notice Minimum position change (in BPS) to trigger a cooldown reset.
+    /// @dev 100 BPS = 1%. Changes ≤ 1% do NOT reset the cooldown (resists dust-attack resets).
     uint256 public constant COOLDOWN_THRESHOLD_BPS = 100;
 
     IERC20 public immutable basketToken;
@@ -411,7 +411,7 @@ contract KaskadStrategy is Initializable, ReentrancyGuard, AccessControl, IKaska
         _updateSupplierState(state, collateralBase);
         _updateBorrowerState(state, debtBase, userLtv);
 
-        // FIX Issue #37: Only reset cooldown if position changed significantly (>1%)
+        // Only reset cooldown if position changed by more than COOLDOWN_THRESHOLD_BPS.
         bool significantChange =
             _isSignificantChange(oldCollateral, collateralBase) || _isSignificantChange(oldDebt, debtBase);
 
@@ -430,7 +430,7 @@ contract KaskadStrategy is Initializable, ReentrancyGuard, AccessControl, IKaska
         }
     }
 
-    /// @notice FIX Issue #37: Check if a value changed by more than COOLDOWN_THRESHOLD_BPS (1%)
+    /// @notice True if value changed by strictly more than COOLDOWN_THRESHOLD_BPS (1%).
     /// @param oldVal Previous value
     /// @param newVal New value
     /// @return true if change is significant (strictly greater than threshold)

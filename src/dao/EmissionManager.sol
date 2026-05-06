@@ -16,8 +16,8 @@ import {EpochConfig} from "../config/kaskad/EpochConfig.sol";
 
 /// @title EmissionManager
 /// @notice Manages KSKD reward emission rates with supplier/borrower split, rollover, and GrowthPool boost.
-/// @dev FIX Issue #32: GrowthPool boost no longer double-counted. Both notifyGrowthPoolReward
-///      and updateEmissionWithRollover use a shared idempotent _recalculateEmissionRate.
+/// @dev `notifyGrowthPoolReward` and `updateEmissionWithRollover` share a single
+///      idempotent `_recalculateEmissionRate`, so the boost is never double-counted.
 contract EmissionManager is Initializable, AccessControl, DecisionParams, IEmissionManager, EpochConfig {
     bytes32 public constant GOVERNOR_ROLE = keccak256("GOVERNOR_ROLE");
     bytes32 public constant DISTRIBUTOR_ROLE = keccak256("DISTRIBUTOR_ROLE");
@@ -36,8 +36,8 @@ contract EmissionManager is Initializable, AccessControl, DecisionParams, IEmiss
     KSKDEmissionVault public immutable vault;
     address public immutable kskdToken;
     mapping(uint256 => uint256) public growthBoostForEpoch;
-    /// @notice FIX #32: Stores the rollover amount applied to each epoch so that
-    ///         notifyGrowthPoolReward can reuse it when recalculating the rate.
+    /// @notice Rollover amount applied per epoch — reused by `notifyGrowthPoolReward`
+    ///         when recalculating the rate.
     mapping(uint256 => uint256) public appliedRolloverForEpoch;
     IKaskadStrategy public immutable strategy;
 
@@ -46,8 +46,8 @@ contract EmissionManager is Initializable, AccessControl, DecisionParams, IEmiss
     /// @notice Stored borrower assets (debtTokens) — set by configureAssets
     address[] internal _borrowerAssets;
 
-    /// @notice FIX M3: per-epoch accrual tracking enables budget-aware rate
-    ///         recalculation — new rate = (budget - alreadyAccrued) / remainingTime,
+    /// @notice Per-epoch accrual snapshot. Enables budget-aware rate recalculation:
+    ///         new rate = (budget - alreadyAccrued) / remainingTime,
     ///         preserving total distribution across mid-epoch rate changes.
     struct EpochAccrual {
         uint64 lastUpdateTs;
@@ -91,11 +91,11 @@ contract EmissionManager is Initializable, AccessControl, DecisionParams, IEmiss
         revert("Use configureAssets(supplier, borrower)");
     }
 
-    /// @notice Configure reward distribution for supplier and borrower assets
-    /// @dev Applies emissionSplitBps: supplierAssets get splitBps%, borrowerAssets get (10000-splitBps)%
-    /// @dev FIX M3: rates are computed from the REMAINING epoch time and the
-    ///      unaccrued portion of the budget so mid-epoch (re)configuration
-    ///      distributes exactly `base + rollover + boost` across the epoch.
+    /// @notice Configure reward distribution for supplier and borrower assets.
+    /// @dev Applies emissionSplitBps: supplierAssets get splitBps%, borrowerAssets get (10000-splitBps)%.
+    ///      Rates are scaled over the REMAINING epoch time against the unaccrued
+    ///      budget, so mid-epoch (re)configuration still distributes exactly
+    ///      `base + rollover + boost` across the epoch.
     function configureAssets(address[] calldata supplierAssets, address[] calldata borrowerAssets)
         external
         onlyRole(GOVERNOR_ROLE)
@@ -167,8 +167,7 @@ contract EmissionManager is Initializable, AccessControl, DecisionParams, IEmiss
     /// @param rolloverAmount Caller-provided CUMULATIVE rollover for `epoch`.
     ///        Pass 0 to refresh rates using the previously stored rollover
     ///        (e.g. when only the growth boost changed).
-    /// @dev FIX M2: callers must pass the cumulative rollover so
-    ///      `appliedRolloverForEpoch` tracks the true total.
+    /// @dev Cumulative semantics ensure `appliedRolloverForEpoch` tracks the true total.
     function updateEmissionWithRollover(uint256 epoch, uint256 rolloverAmount) external onlyRole(DISTRIBUTOR_ROLE) {
         if (rewardsController == address(0)) revert ZeroAddress();
 
@@ -186,11 +185,10 @@ contract EmissionManager is Initializable, AccessControl, DecisionParams, IEmiss
         emit EmissionRateUpdated(epoch, baseEmission, storedRollover + growthBoost, 0);
     }
 
-    /// @notice Notify EmissionManager that GrowthPool has sent tokens to RewardsController
-    /// @dev FIX #32: absolute rate replacement (no incremental accumulation).
-    /// @dev FIX M3: via `_applyBudgetToRemainingEpoch`, the new rate is scaled
-    ///      over the REMAINING epoch time after accounting for already-accrued
-    ///      emissions, so the full boost is distributed within the epoch.
+    /// @notice Notify EmissionManager that GrowthPool has sent tokens to RewardsController.
+    /// @dev Performs absolute rate replacement (not incremental). The new rate is
+    ///      scaled over the REMAINING epoch time after subtracting already-accrued
+    ///      emissions, so the full boost lands within the epoch.
     function notifyGrowthPoolReward(uint256 amount) external onlyRole(GROWTH_POOL_ROLE) {
         if (rewardsController == address(0)) revert ZeroAddress();
         if (amount == 0) return;
@@ -204,9 +202,8 @@ contract EmissionManager is Initializable, AccessControl, DecisionParams, IEmiss
     }
 
     /// @notice Reapply budget-aware rate for `epoch` using stored rollover + boost.
-    /// @dev FIX M3: delegates to `_applyBudgetToRemainingEpoch`, which snapshots
-    ///      already-accrued emissions and scales the remaining budget over the
-    ///      remaining epoch time.
+    /// @dev Delegates to `_applyBudgetToRemainingEpoch`, which snapshots already-accrued
+    ///      emissions and scales the remaining budget over the remaining epoch time.
     function _recalculateEmissionRate(uint256 epoch) internal {
         uint256 rollover = appliedRolloverForEpoch[epoch];
         uint256 growthBoost = growthBoostForEpoch[epoch];
@@ -270,16 +267,9 @@ contract EmissionManager is Initializable, AccessControl, DecisionParams, IEmiss
 
     /// @notice End-to-end: capture accrual, compute budget-aware rates, push
     ///         them to the RewardsController, and record them for future accrual.
-    /// @dev FIX SA1: bookkeeping (accrual + recorded rates) and the rate push
-    ///      BOTH apply only to the live epoch. For past/future `epoch` this
-    ///      is a no-op.
-    ///      - If we pushed rates only for current but still recorded
-    ///        bookkeeping for a future epoch, the next `_captureAccrual` once
-    ///        that epoch became live would count PHANTOM accrual (rate × dt
-    ///        under a rate that was never actually pushed to Aave), shrinking
-    ///        the remaining budget and under-distributing.
-    ///      - For past epochs, no rate can be applied any more, so touching
-    ///        bookkeeping is pointless.
+    /// @dev No-op outside the live epoch. Bookkeeping must stay in lockstep with
+    ///      pushed rates: recording rates for a non-live epoch would either count
+    ///      phantom accrual (future) or be unreachable (past).
     function _applyBudgetToRemainingEpoch(uint256 epoch, uint256 totalBudget) internal {
         if (epoch != current()) return;
         _captureAccrual(epoch);

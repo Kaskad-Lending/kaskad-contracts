@@ -47,7 +47,7 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
     }
 
     // ============ TWAB (Time-Weighted Average Balance) State ============
-    // FIX for Issue #39: fair reward calculation using average balance per epoch
+    // Average-balance-per-epoch reward accounting (resists balance-inflation gaming).
 
     /// @notice Running cumulative of balance × time (seconds) for each user/asset
     mapping(address => mapping(address => uint256)) public userBalTimeCumulative;
@@ -63,7 +63,7 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
     mapping(address => mapping(address => uint256)) public userTwabLastEpoch;
 
     // ============ TotalSupply TWAB State ============
-    // FIX for Issue #39: track TWAB for totalSupply so index divisor matches user TWAB numerator
+    // Tracks TWAB for totalSupply so the index divisor matches the user TWAB numerator.
 
     /// @notice Running cumulative of totalSupply × time (seconds) for each asset
     mapping(address => uint256) public totalSupplyTimeCumulative;
@@ -352,7 +352,7 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         return ((effectiveEnd - effectiveStart) * 10000) / EpochConfig.DURATION >= thresholdBps;
     }
 
-    // ============ TWAB Functions (Issue #39 Fix) ============
+    // ============ TWAB Functions ============
 
     function _updateUserTwab(address user, address asset, uint256 currentEpoch, uint256 currentBalance) internal {
         uint256 lastUpdate = userTwabLastUpdate[user][asset];

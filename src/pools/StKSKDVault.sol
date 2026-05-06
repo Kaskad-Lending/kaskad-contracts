@@ -84,10 +84,10 @@ contract StKSKDVault is ERC20, ReentrancyGuard, Pausable, Ownable {
         return block.timestamp - entry;
     }
 
-    /// @notice Override _update to handle entry time on transfers
-    /// @dev FIX C-15 + time-boost fix: weighted average entryTime on receiver
-    ///      Same formula as stake() — prevents gaming via large transfers
-    ///      to accounts with small balance but old entryTime
+    /// @notice Override `_update` to maintain entryTime on transfers.
+    /// @dev Receiver's entryTime is a weighted average (same formula as `stake()`),
+    ///      preventing gaming via large transfers into accounts with small balance
+    ///      but old entryTime.
     function _update(address from, address to, uint256 amount) internal override {
         // Handle transfers (not mint/burn)
         if (from != address(0) && to != address(0)) {

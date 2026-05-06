@@ -163,11 +163,9 @@ contract KaskadRewardsController is
         emit UndistributedRecycled(epoch, targetEpoch, reward, toNextEpoch, toBurn);
     }
 
-    /// @notice Recalculate emissionPerSecond including rollover from previous epoch
-    /// @dev FIX auditor race-condition: removed rolloverApplied boolean guard.
-    ///      _recalculateEmissionRate in EmissionManager is idempotent (absolute rate
-    ///      replacement), so repeated calls with the same or growing rollover are safe.
-    ///      This ensures late-arriving undistributed from subsequent claimers is included.
+    /// @notice Recalculate emissionPerSecond including rollover from previous epoch.
+    /// @dev Idempotent — `_recalculateEmissionRate` does absolute rate replacement,
+    ///      so repeated calls with growing rollover are safe.
     function _updateEmissionRate(uint256 currentEpoch) internal {
         if (currentEpoch == 0) return;
 
@@ -198,12 +196,9 @@ contract KaskadRewardsController is
         return _assets[asset].rewards[reward].index;
     }
 
-    /// @notice FIX Issue #26: Get the CURRENT reward index including pending emissions
-    /// @dev Calculates the real-time index without updating storage.
-    ///      Uses point-in-time totalSupply for computation — this is safe because
-    ///      this function is only used to set the starting userIndex for NEW users,
-    ///      not to compute reward amounts. TWAB-based reward calculations in
-    ///      _processEpochsForReward remain unchanged.
+    /// @notice Current reward index including pending emissions, without storage update.
+    /// @dev Uses point-in-time totalSupply. Only safe for setting starting userIndex
+    ///      on new users — not for computing reward amounts (TWAB path handles that).
     function getCurrentRewardIndex(address asset, address reward) external view returns (uint256) {
         RewardsDataTypes.RewardData storage rewardData = _assets[asset].rewards[reward];
         uint256 totalSupply = IScaledBalanceToken(asset).scaledTotalSupply();
@@ -299,7 +294,7 @@ contract KaskadRewardsController is
         return undistributedPerEpoch[epoch][reward];
     }
 
-    /// @notice FIX Issue #41: Epoch-boundary-aware index update
+    /// @notice Epoch-boundary-aware index update.
     /// @param epochEndTimestamp The end timestamp of the epoch being snapshotted.
     ///        If non-zero and block.timestamp > epochEndTimestamp, computes index
     ///        only up to epochEndTimestamp and clamps lastUpdateTimestamp there.
