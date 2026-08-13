@@ -16,8 +16,6 @@ interface IEmissionManager {
 
     function updateEmissionWithRollover(uint256 epoch, uint256 rolloverAmount) external;
 
-    function notifyGrowthPoolReward(uint256 amount) external;
-
     function isEpochDistributed(uint256 epoch) external view returns (bool);
 
     function emissionSplitBps() external view returns (uint16);

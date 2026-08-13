@@ -2,377 +2,272 @@
 pragma solidity ^0.8.24;
 
 import {Script, console} from "forge-std/Script.sol";
-import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {IAaveOracle} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
-import {IPoolAddressesProvider} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
+import {IAccessControl} from "@openzeppelin/contracts/access/IAccessControl.sol";
 import {IPool} from "@aave-v3-origin/src/contracts/interfaces/IPool.sol";
-import {DataTypes} from "@aave-v3-origin/src/contracts/protocol/libraries/types/DataTypes.sol";
-import {IAaveIncentivesController} from "@aave-v3-origin/src/contracts/interfaces/IAaveIncentivesController.sol";
-import {IncentivizedERC20} from "@aave-v3-origin/src/contracts/protocol/tokenization/base/IncentivizedERC20.sol";
-
-// Core contracts
-import {KSKD} from "../src/KSKD.sol";
-import {Basket4626} from "../src/utils/Basket4626.sol";
-
-// DAO contracts
-import {KaskadStrategy} from "../src/dao/KaskadStrategy.sol";
-import {KaskadGovernor} from "../src/dao/KaskadGovernor.sol";
+import {IPoolAddressesProvider} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
+import {ICollector as IAaveCollector} from "@aave-v3-origin/src/contracts/treasury/ICollector.sol";
+import {EmissionManagerV2} from "../src/dao/EmissionManagerV2.sol";
 import {KSKDEmissionVault} from "../src/dao/KSKDEmissionVault.sol";
-import {EmissionManager} from "../src/dao/EmissionManager.sol";
-import {KaskadActivityTracker} from "../src/dao/KaskadActivityTracker.sol";
-
-// Pool contracts
-import {StKSKDVault} from "../src/pools/StKSKDVault.sol";
-import {GrowthPool} from "../src/pools/GrowthPool.sol";
-
-// Vesting
-import {CommunityRoundVesting} from "../src/vesting/CommunityRoundVesting.sol";
-import {TeamVesting} from "../src/vesting/TeamVesting.sol";
-
-// Utils
-import {SupplyAdjustment} from "../src/utils/SupplyAdjustment.sol";
 import {KaskadRewardsController} from "../src/KaskadRewardsController.sol";
+import {SupplyAdjustmentV2} from "../src/utils/SupplyAdjustmentV2.sol";
+import {
+    EpochFeeDistributor,
+    IKaskadGovernorView,
+    IActivityTrackerView,
+    ICollector as IFeeCollector,
+    IRewardsControllerLike
+} from "../src/revenue-splitter/EpochFeeDistributor.sol";
 
-// Revenue
-import {DaoRevenueSplitter} from "../src/revenue-splitter/DaoRevenueSplitter.sol";
-import {KaskadTokenomicsReporter} from "./utils/KaskadTokenomicsReporter.sol";
+interface IEpochConfigDeploymentView {
+    function START_TIMESTAMP() external view returns (uint256);
+    function DURATION() external view returns (uint256);
+}
 
-/**
- * @title DeployKaskadTokenomics
- * @notice Deploys all Kaskad tokenomics contracts
- *
- * Deployment Order:
- *
- * Phase 1 - Base Infrastructure:
- *   1. Basket4626
- *   3. KSKDEmissionVault (uninitialized - no KSKD yet)
- *
- * Phase 2 - KSKD Token:
- *   4. KSKD (mints 39% to EmissionVault)
- *   5. StKSKDVault
- *   6. SupplyAdjustment
- *   7. CommunityRoundVesting (for community round investors)
- *
- * Phase 3 - DAO & Governance:
- *   8. KaskadStrategy
- *   9. KaskadGovernor
- *
- * Phase 4 - Rewards:
- *   10. EmissionManager
- *   11. KaskadRewardsController
- *   12. KaskadActivityTracker
- *
- * Phase 5 - Growth:
- *   13. GrowthPool
- *   14. DaoRevenueSplitter
- *
- * Phase 6 - Configuration:
- *   - Wire all contracts together
- */
+interface ILegacyRewardsControllerDeploymentView is IEpochConfigDeploymentView {
+    function EMISSION_MANAGER() external view returns (address);
+    function ORACLE() external view returns (address);
+    function strategy() external view returns (address);
+    function KSKD_TOKEN() external view returns (address);
+    function getAssetsList() external view returns (address[] memory);
+}
+
+interface ITrackerDeploymentView is IEpochConfigDeploymentView {
+    function REWARDS() external view returns (address);
+    function STRATEGY() external view returns (address);
+}
+
+interface IVaultDeploymentView is IEpochConfigDeploymentView {
+    function emissionManager() external view returns (address);
+    function kskd() external view returns (address);
+}
+
+interface IStrategyDeploymentView is IEpochConfigDeploymentView {
+    function kskd() external view returns (address);
+    function governor() external view returns (address);
+    function activityTracker() external view returns (address);
+    function addressesProvider() external view returns (address);
+}
+
+interface IGovernorDeploymentView is IEpochConfigDeploymentView {
+    function strategy() external view returns (address);
+}
+
 contract DeployKaskadTokenomics is Script {
-    // ============ Config ============
+    bytes32 private constant EXPECTED_FUNDS_ADMIN_ROLE = "FUNDS_ADMIN";
 
-    // ============ Config ============
     struct DeployConfig {
-        address deployer;
-        address poolProvider;
+        uint256 expectedChainId;
+        address admin;
+        address pauser;
+        address keeper;
+        address guardian;
+        address pool;
+        address collector;
+        address kskd;
+        address governor;
+        address tracker;
+        address currentRewardsController;
+        address vault;
+        address strategy;
         address oracle;
-        address teamMultisig;
-        address treasury;
-        address teamVesting;
-        address ecosystemTreasury;
-        address coreFundingWallet;
+        address operationalTreasury;
+        address coreWallet;
+        address daoReserve;
         uint256 epochStartTimestamp;
         uint256 epochDuration;
-        bool verbose;
-        bool simulateGov;
     }
 
-    // ============ Deployed Contracts ============
-    struct Contracts {
-        address teamMultisig;
-        address treasury;
-        Basket4626 basket;
-        KSKDEmissionVault emissionVault;
-        KSKD kskd;
-        StKSKDVault stKskdVault;
-        SupplyAdjustment supplyAdjustment;
-        CommunityRoundVesting communityVesting;
-        TeamVesting teamVesting;
-        KaskadStrategy strategy;
-        KaskadGovernor governor;
-        EmissionManager emissionManager;
+    struct DeployedContracts {
+        EmissionManagerV2 emissionManager;
         KaskadRewardsController rewardsController;
-        KaskadActivityTracker activityTracker;
-        GrowthPool growthPool;
-        DaoRevenueSplitter daoSplitter;
+        SupplyAdjustmentV2 supplyAdjustment;
+        EpochFeeDistributor feeDistributor;
     }
 
-    function run() external returns (Contracts memory c) {
-        DeployConfig memory cfg = _loadConfig();
-
-        console.log("[Kaskad] DeployKaskadTokenomics starting (chainId=%s)", block.chainid);
+    function run() external returns (DeployedContracts memory deployed) {
+        DeployConfig memory config = _loadConfig();
+        _validateConfig(config);
 
         uint256 deployerKey = vm.envUint("DEPLOYER_KEY");
         vm.startBroadcast(deployerKey);
-
-        _deployPhase1(c, cfg);
-        _deployPhase2(c, cfg);
-        _deployPhase3(c, cfg);
-        _deployPhase4(c, cfg);
-        _deployPhase5(c, cfg);
-
-        c.supplyAdjustment.initialize(c.kskd, IAaveOracle(cfg.oracle), c.basket, c.teamMultisig);
-
+        deployed = _deploy(config);
         vm.stopBroadcast();
 
-        if (cfg.simulateGov) {
-            _wireWithGovernance(c, cfg.verbose);
+        _printDeployment(deployed);
+    }
+
+    function _loadConfig() internal view returns (DeployConfig memory config) {
+        config.expectedChainId = vm.envUint("EXPECTED_CHAIN_ID");
+        config.admin = vm.envAddress("ADMIN");
+        config.pauser = vm.envAddress("PAUSER");
+        config.keeper = vm.envAddress("KEEPER");
+        config.guardian = vm.envAddress("GUARDIAN");
+        config.pool = vm.envAddress("POOL");
+        config.collector = vm.envAddress("COLLECTOR");
+        config.kskd = vm.envAddress("KSKD");
+        config.governor = vm.envAddress("GOVERNOR");
+        config.tracker = vm.envAddress("TRACKER");
+        config.currentRewardsController = vm.envAddress("CURRENT_REWARDS_CONTROLLER");
+        config.vault = vm.envAddress("EMISSION_VAULT");
+        config.strategy = vm.envAddress("STRATEGY");
+        config.oracle = vm.envAddress("ORACLE");
+        config.operationalTreasury = vm.envAddress("OPERATIONAL_TREASURY");
+        config.coreWallet = vm.envAddress("CORE_WALLET");
+        config.daoReserve = vm.envAddress("DAO_RESERVE");
+        config.epochStartTimestamp = vm.envUint("EPOCH_START_TIMESTAMP");
+        config.epochDuration = vm.envUint("EPOCH_DURATION");
+    }
+
+    function _validateConfig(DeployConfig memory config) internal view {
+        if (config.expectedChainId == 0 || block.chainid != config.expectedChainId) revert InvalidConfig();
+        if (
+            config.admin == address(0) || config.pauser == address(0) || config.keeper == address(0)
+                || config.guardian == address(0) || config.pool == address(0) || config.collector == address(0)
+                || config.kskd == address(0) || config.governor == address(0) || config.tracker == address(0)
+                || config.currentRewardsController == address(0) || config.vault == address(0)
+                || config.strategy == address(0) || config.oracle == address(0)
+                || config.operationalTreasury == address(0) || config.coreWallet == address(0)
+                || config.daoReserve == address(0)
+        ) revert InvalidConfig();
+        if (config.epochDuration < 1 days || config.epochDuration > 365 days) revert InvalidConfig();
+        if (config.epochStartTimestamp > block.timestamp && config.epochStartTimestamp - block.timestamp > 24 hours) {
+            revert InvalidConfig();
         }
 
-        uint256 growthBudget = (c.kskd.TOTAL_SUPPLY() * 2326 * 25) / (10000 * 100);
-        string memory reportPath = _writeReport(c, growthBudget);
-        console.log("[report] %s", reportPath);
-
-        return c;
-    }
-
-    function _loadConfig() internal returns (DeployConfig memory cfg) {
-        uint256 deployerKey = vm.envUint("DEPLOYER_KEY");
-        cfg.deployer = vm.addr(deployerKey);
-        cfg.verbose = vm.envOr("VERBOSE", false);
-        cfg.simulateGov = vm.envOr("SIMULATE_GOV_ACTIONS", true);
-
-        string memory marketReport = vm.readFile("reports/local-market-deployment.json");
-        cfg.poolProvider = vm.parseJsonAddress(marketReport, ".poolAddressesProvider");
-        cfg.oracle = vm.parseJsonAddress(marketReport, ".aaveOracle");
-
-        cfg.teamMultisig = vm.envOr("TEAM_MULTISIG", cfg.deployer);
-        cfg.treasury = vm.envOr("TREASURY", cfg.deployer);
-        cfg.teamVesting = vm.envOr("TEAM_VESTING", cfg.deployer);
-        cfg.ecosystemTreasury = vm.envOr("ECOSYSTEM_TREASURY", cfg.deployer);
-        cfg.coreFundingWallet = vm.envOr("CORE_FUNDING_WALLET", cfg.deployer);
-        // Epoch start timestamp: all contracts share this value for synchronized epochs
-        // Can be set via EPOCH_START_TIMESTAMP env var, otherwise uses current block.timestamp
-        cfg.epochStartTimestamp = vm.envOr("EPOCH_START_TIMESTAMP", block.timestamp);
-        cfg.epochDuration = vm.envOr("EPOCH_DURATION", uint256(30 days));
-    }
-
-    function _deployPhase1(Contracts memory c, DeployConfig memory cfg) internal {
-        console.log("[phase] Base infrastructure");
-        c.teamMultisig = cfg.teamMultisig;
-        c.treasury = cfg.treasury;
-        address[] memory basketTokens = new address[](0);
-        c.basket =
-            new Basket4626("Kaskad DAO Basket", "KSKD-BASKET", basketTokens, IAaveOracle(cfg.oracle), c.teamMultisig);
-        c.emissionVault = new KSKDEmissionVault(cfg.epochStartTimestamp, cfg.epochDuration);
-    }
-
-    function _deployPhase2(Contracts memory c, DeployConfig memory cfg) internal {
-        console.log("[phase] KSKD token");
-
-        // Predict TeamVesting address before creating KSKD
-        // TeamVesting will be created right after supplyAdjustment (nonce + 3)
-        uint64 currentNonce = vm.getNonce(cfg.deployer);
-        address predictedTeamVesting = vm.computeCreateAddress(cfg.deployer, currentNonce + 4);
-
-        c.kskd = _createKSKD(c, cfg, predictedTeamVesting);
-        c.stKskdVault = new StKSKDVault(c.kskd, "Staked KSKD", "stKSKD", c.teamMultisig);
-        c.supplyAdjustment = new SupplyAdjustment();
-        c.communityVesting = new CommunityRoundVesting(c.kskd, c.teamMultisig);
-        c.teamVesting = new TeamVesting(IERC20(address(c.kskd)), c.teamMultisig);
-
-        // Verify prediction was correct
-        require(address(c.teamVesting) == predictedTeamVesting, "TeamVesting address mismatch");
-    }
-
-    /// @notice Override in LocalDeploy to use MockKSKD
-    function _createKSKD(Contracts memory c, DeployConfig memory, address teamVestingAddr)
-        internal
-        virtual
-        returns (KSKD)
-    {
-        return new KSKD("Kaskad", "KSKD", address(c.emissionVault), c.teamMultisig, teamVestingAddr, c.treasury);
-    }
-
-    function _deployPhase3(Contracts memory c, DeployConfig memory cfg) internal {
-        console.log("[phase] DAO and governance");
-        c.strategy = new KaskadStrategy(
-            IERC20(address(c.basket)),
-            c.kskd,
-            IPoolAddressesProvider(cfg.poolProvider),
-            c.teamMultisig,
-            cfg.epochStartTimestamp,
-            cfg.epochDuration
-        );
-        c.governor = new KaskadGovernor(c.strategy, c.teamMultisig, cfg.epochStartTimestamp, cfg.epochDuration);
-    }
-
-    function _deployPhase4(Contracts memory c, DeployConfig memory cfg) internal {
-        console.log("[phase] Rewards");
-        c.emissionManager = new EmissionManager(
-            c.teamMultisig,
-            c.emissionVault,
-            address(c.strategy),
-            address(c.kskd),
-            cfg.epochStartTimestamp,
-            cfg.epochDuration
-        );
-        c.rewardsController = new KaskadRewardsController(
-            address(c.emissionManager),
-            cfg.oracle,
-            address(c.strategy),
-            address(c.kskd),
-            cfg.epochStartTimestamp,
-            cfg.epochDuration,
-            cfg.teamMultisig
-        );
-        c.activityTracker =
-            new KaskadActivityTracker(c.strategy, c.rewardsController, cfg.epochStartTimestamp, cfg.epochDuration);
-        c.emissionManager.initialize(address(c.rewardsController));
-    }
-
-    function _deployPhase5(Contracts memory c, DeployConfig memory cfg) internal {
-        console.log("[phase] Growth");
-        uint256 communityKskd = (c.kskd.TOTAL_SUPPLY() * 2326) / 10000;
-        uint256 growthBudget = (communityKskd * 25) / 100;
-        c.growthPool = new GrowthPool(
-            IERC20(address(c.kskd)),
-            address(c.strategy),
-            address(c.activityTracker),
-            address(c.rewardsController),
-            address(c.communityVesting),
-            growthBudget,
-            cfg.epochStartTimestamp,
-            cfg.epochDuration
-        );
-        c.daoSplitter = new DaoRevenueSplitter(
-            c.basket, c.teamMultisig, c.treasury, cfg.coreFundingWallet, address(c.supplyAdjustment)
-        );
-    }
-
-    function _wireWithGovernance(Contracts memory c, bool verbose) internal {
-        console.log("[phase] Governance wiring (local only)");
-
-        uint256 deployerKey = vm.envUint("DEPLOYER_KEY");
-        vm.startBroadcast(deployerKey);
-
-        // EmissionVault initialization
-        c.emissionVault.initialize(IERC20(address(c.kskd)), address(c.emissionManager));
-
-        // Strategy initialization
-        c.strategy.initialize(c.governor, address(c.stKskdVault));
-        c.strategy.setActivityTracker(address(c.activityTracker));
-
-        // CommunityVesting initialization
-        c.communityVesting.initialize(address(c.growthPool));
-
-        // DaoSplitter initialization
-        c.daoSplitter.initialize(address(c.strategy));
-
-        // Governor → EmissionManager (for epoch hooks)
-        c.governor.setEmissionManager(address(c.emissionManager));
-
-        // RewardsController initialization
-        c.rewardsController.initialize(address(c.activityTracker));
-
-        // DISTRIBUTOR_ROLE → callers of maybeDistributeEpoch (governor + rewards controller).
-        c.emissionManager.grantRole(c.emissionManager.DISTRIBUTOR_ROLE(), address(c.governor));
-        c.emissionManager.grantRole(c.emissionManager.DISTRIBUTOR_ROLE(), address(c.rewardsController));
-
-        // GROWTH_POOL_ROLE → GrowthPool, for notifyGrowthPoolReward.
-        c.emissionManager.grantRole(c.emissionManager.GROWTH_POOL_ROLE(), address(c.growthPool));
-
-        vm.stopBroadcast();
-
-        if (verbose) {
-            console.log("Governance wiring complete");
-        }
-    }
-
-    /// @notice Connect KaskadRewardsController to Aave aTokens
-    function _connectToAave(address poolProvider, address rewardsController, address[] memory tokens) internal {
-        console.log("[phase] Connecting rewards to Aave aTokens");
-
-        IPoolAddressesProvider provider = IPoolAddressesProvider(poolProvider);
-        IPool pool = IPool(provider.getPool());
-
-        uint256 deployerKey = vm.envUint("DEPLOYER_KEY");
-        vm.startBroadcast(deployerKey);
-
-        for (uint256 i = 0; i < tokens.length; i++) {
-            DataTypes.ReserveDataLegacy memory data = pool.getReserveData(tokens[i]);
-            address aToken = data.aTokenAddress;
-            address varDebt = data.variableDebtTokenAddress;
-
-            if (aToken != address(0)) {
-                IncentivizedERC20(aToken).setIncentivesController(IAaveIncentivesController(rewardsController));
-                console.log("  aToken connected:", aToken);
-            }
-
-            if (varDebt != address(0)) {
-                IncentivizedERC20(varDebt).setIncentivesController(IAaveIncentivesController(rewardsController));
-                console.log("  varDebt connected:", varDebt);
-            }
+        address[9] memory dependencies = [
+            config.pool,
+            config.collector,
+            config.kskd,
+            config.governor,
+            config.tracker,
+            config.currentRewardsController,
+            config.vault,
+            config.strategy,
+            config.oracle
+        ];
+        for (uint256 i = 0; i < dependencies.length; ++i) {
+            if (dependencies[i].code.length == 0) revert InvalidConfig();
         }
 
-        vm.stopBroadcast();
-        console.log("Aave incentives connected");
+        _validateMarket(config);
+        _validateEpoch(config.vault, config);
+        _validateEpoch(config.strategy, config);
+        _validateEpoch(config.tracker, config);
+        _validateEpoch(config.governor, config);
+        _validateEpoch(config.currentRewardsController, config);
+
+        ILegacyRewardsControllerDeploymentView legacy =
+            ILegacyRewardsControllerDeploymentView(config.currentRewardsController);
+        address currentEmissionManager = legacy.EMISSION_MANAGER();
+        if (currentEmissionManager.code.length == 0) revert InvalidConfig();
+        if (IVaultDeploymentView(config.vault).emissionManager() != currentEmissionManager) {
+            revert InvalidConfig();
+        }
+        if (IVaultDeploymentView(config.vault).kskd() != config.kskd) revert InvalidConfig();
+        IStrategyDeploymentView strategy = IStrategyDeploymentView(config.strategy);
+        if (
+            strategy.kskd() != config.kskd || strategy.governor() != config.governor
+                || strategy.activityTracker() != config.tracker
+        ) revert InvalidConfig();
+        if (ITrackerDeploymentView(config.tracker).REWARDS() != config.currentRewardsController) {
+            revert InvalidConfig();
+        }
+        if (ITrackerDeploymentView(config.tracker).STRATEGY() != config.strategy) revert InvalidConfig();
+        if (IGovernorDeploymentView(config.governor).strategy() != config.strategy) revert InvalidConfig();
+        if (
+            legacy.ORACLE() != config.oracle || legacy.strategy() != config.strategy
+                || legacy.KSKD_TOKEN() != config.kskd
+        ) revert InvalidConfig();
+        if (legacy.getAssetsList().length == 0) revert InvalidConfig();
     }
 
-    function _writeReport(Contracts memory c, uint256 growthBudget) internal returns (string memory) {
-        KaskadTokenomicsReporter reporter = new KaskadTokenomicsReporter();
-        KaskadTokenomicsReporter.TokenomicsContracts memory tc;
-        tc.teamMultisig = c.teamMultisig;
-        tc.treasury = c.treasury;
-        tc.basket = address(c.basket);
-        tc.emissionVault = address(c.emissionVault);
-        tc.kskd = address(c.kskd);
-        tc.stKskdVault = address(c.stKskdVault);
-        tc.supplyAdjustment = address(c.supplyAdjustment);
-        tc.communityVesting = address(c.communityVesting);
-        tc.strategy = address(c.strategy);
-        tc.governor = address(c.governor);
-        tc.emissionManager = address(c.emissionManager);
-        tc.rewardsController = address(c.rewardsController);
-        tc.activityTracker = address(c.activityTracker);
-        tc.growthPool = address(c.growthPool);
-        tc.daoSplitter = address(c.daoSplitter);
-
-        KaskadTokenomicsReporter.TokenomicsParams memory params;
-        params.emissionSplitBps = c.emissionManager.emissionSplitBps();
-        params.cashflowToVotersBps = c.strategy.cashflowToVotersBpsGov();
-        params.coreFundingBps = c.strategy.coreFundingShareBpsGov();
-        params.growthBudget = growthBudget;
-
-        return reporter.writeJsonReportTokenomics(tc, params);
+    function _validateMarket(DeployConfig memory config) private view {
+        IPool pool = IPool(config.pool);
+        IPoolAddressesProvider provider = pool.ADDRESSES_PROVIDER();
+        if (address(provider).code.length == 0) revert InvalidConfig();
+        if (provider.getPool() != config.pool || provider.getPriceOracle() != config.oracle) {
+            revert InvalidConfig();
+        }
+        if (IStrategyDeploymentView(config.strategy).addressesProvider() != address(provider)) {
+            revert InvalidConfig();
+        }
+        if (pool.getReservesList().length == 0) revert InvalidConfig();
+        if (IAaveCollector(config.collector).FUNDS_ADMIN_ROLE() != EXPECTED_FUNDS_ADMIN_ROLE) {
+            revert InvalidConfig();
+        }
+        if (IAccessControl(config.collector).getRoleAdmin(EXPECTED_FUNDS_ADMIN_ROLE) != bytes32(0)) {
+            revert InvalidConfig();
+        }
+        if (!IAccessControl(config.collector).hasRole(bytes32(0), config.admin)) revert InvalidConfig();
     }
 
-    function _printSummary(Contracts memory c, uint256 growthBudget) internal view {
-        console.log("Core:");
-        console.log("  TeamMultisig:", c.teamMultisig);
-        console.log("  Treasury:", c.treasury);
-        console.log("  KSKD:", address(c.kskd));
-        console.log("  Basket:", address(c.basket));
-        console.log("DAO:");
-        console.log("  Strategy:", address(c.strategy));
-        console.log("  Governor:", address(c.governor));
-        console.log("Emissions:");
-        console.log("  EmissionVault:", address(c.emissionVault));
-        console.log("  EmissionManager:", address(c.emissionManager));
-        console.log("  RewardsController:", address(c.rewardsController));
-        console.log("  ActivityTracker:", address(c.activityTracker));
-        console.log("Staking & Growth:");
-        console.log("  StKSKDVault:", address(c.stKskdVault));
-        console.log("  GrowthPool:", address(c.growthPool));
-        console.log("  CommunityVesting:", address(c.communityVesting));
-        console.log("Revenue:");
-        console.log("  DaoSplitter:", address(c.daoSplitter));
-        console.log("  SupplyAdjustment:", address(c.supplyAdjustment));
-        console.log("Manual steps:");
-        console.log("  Transfer KSKD to GrowthPool:", growthBudget / 1e18);
-        console.log("  Configure vesting schedules");
-        console.log("  Configure reward assets on RewardsController");
-        console.log("  Add revenue tokens to Basket4626");
+    function _validateEpoch(address target, DeployConfig memory config) private view {
+        IEpochConfigDeploymentView epochConfig = IEpochConfigDeploymentView(target);
+        if (
+            epochConfig.START_TIMESTAMP() != config.epochStartTimestamp
+                || epochConfig.DURATION() != config.epochDuration
+        ) revert InvalidConfig();
+    }
+
+    function _deploy(DeployConfig memory config) internal returns (DeployedContracts memory deployed) {
+        KaskadEmissionDeployment emissionDeployment = new KaskadEmissionDeployment(config);
+        deployed.emissionManager = emissionDeployment.emissionManager();
+        deployed.rewardsController = emissionDeployment.rewardsController();
+        deployed.supplyAdjustment = new SupplyAdjustmentV2(config.kskd, config.keeper, config.guardian);
+        deployed.feeDistributor = new EpochFeeDistributor(
+            EpochFeeDistributor.Config({
+                pool: IPool(config.pool),
+                collector: IFeeCollector(config.collector),
+                kskd: config.kskd,
+                governor: IKaskadGovernorView(config.governor),
+                tracker: IActivityTrackerView(config.tracker),
+                rewardsController: IRewardsControllerLike(config.currentRewardsController),
+                operationalTreasury: config.operationalTreasury,
+                supplyAdjustment: address(deployed.supplyAdjustment),
+                coreWallet: config.coreWallet,
+                daoReserve: config.daoReserve,
+                owner: config.admin
+            })
+        );
+    }
+
+    function _printDeployment(DeployedContracts memory deployed) internal pure {
+        console.log("EmissionManagerV2:", address(deployed.emissionManager));
+        console.log("RewardsController:", address(deployed.rewardsController));
+        console.log("SupplyAdjustmentV2:", address(deployed.supplyAdjustment));
+        console.log("EpochFeeDistributor:", address(deployed.feeDistributor));
+    }
+
+    error InvalidConfig();
+}
+
+contract KaskadEmissionDeployment {
+    EmissionManagerV2 public immutable emissionManager;
+    KaskadRewardsController public immutable rewardsController;
+
+    constructor(DeployKaskadTokenomics.DeployConfig memory config) {
+        emissionManager = new EmissionManagerV2(
+            config.admin,
+            KSKDEmissionVault(config.vault),
+            config.strategy,
+            config.kskd,
+            config.oracle,
+            config.epochStartTimestamp,
+            config.epochDuration
+        );
+        rewardsController = new KaskadRewardsController(
+            address(emissionManager),
+            config.oracle,
+            config.strategy,
+            config.kskd,
+            config.epochStartTimestamp,
+            config.epochDuration,
+            config.admin,
+            config.pauser
+        );
+        if (rewardsController.PREVIOUS_CONTROLLER() != config.currentRewardsController) {
+            revert DeployKaskadTokenomics.InvalidConfig();
+        }
+        emissionManager.initialize(address(rewardsController));
     }
 }

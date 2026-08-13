@@ -1,87 +1,76 @@
 # Kaskad Protocol
 
-Decentralized lending protocol with integrated DAO governance and tokenomics.
+Kaskad is a decentralized overcollateralized lending protocol with integrated on-chain governance, rewards, fee distribution, staking, and tokenomics.
 
-## Overview
+## Repository Scope
 
-Kaskad pairs a permissionless lending core with a custom on-chain incentive layer:
+This repository is a focused public representation of Kaskad's protocol contracts. It contains the protocol-owned on-chain logic intended for public review and intentionally excludes most monorepo-only infrastructure, frontend code, deployment history, chain configuration, local development helpers, mocks, migration and rescue tooling, and read-only UI helpers.
 
-- **Lending/Borrowing** — overcollateralized lending with KSKD reward accrual hooks
-- **$KSKD Token** — fixed 1B-supply governance and utility token
-- **DAO Governance** — epoch-based weighted voting over bounded protocol parameters
-- **Emissions & Rewards** — lazy-accrual distribution to suppliers and borrowers, gated by eligibility (min deposit, uptime, LTV)
-- **Revenue Splits** — protocol revenue routed between voters, core funding, and the DAO treasury
-- **Buyback & Burn** — permissionless KSKD buyback funded by protocol revenue via UniswapV2
+The lending core is included as a pinned third-party dependency. The Kaskad working monorepo may contain additional operational contracts that are outside the scope of this repository. For contracts present in both repositories, this repository is intended to preserve the same executable protocol logic.
 
-## Token Distribution
+This repository is a source representation, not a deployment registry. Contract addresses and environment-specific configuration are maintained separately.
 
-| Allocation | Percentage |
-|------------|-----------:|
-| Emission Vault (User Rewards) | 39% |
-| Ecosystem Treasury | 25.24% |
-| Community Round | 23.26% |
-| Team (Vesting) | 12.5% |
+## Protocol Overview
 
-### Team Vesting
+- **Lending and borrowing** use a pool and reserve architecture.
+- **KSKD rewards** accrue to eligible suppliers and borrowers through the protocol's incentive hooks.
+- **DAO governance** operates in epochs and applies bounded protocol decisions.
+- **Reward eligibility** uses supplied value, borrowed value, uptime, LTV, staking history, voting locks, and time-weighted balances.
+- **Protocol fees** are split between operations, voters, KSKD supply adjustment, core funding, and the DAO reserve.
+- **Risk operations** can be restricted to approved contract selectors and authorized by a threshold of registered P-256 credentials.
 
-- **Cliff:** 9 months
-- **Linear vesting:** 35 months after cliff
-- **TGE unlock:** 0%
+## Contracts
 
-## Emissions & Eligibility
+### Token, Governance, and Eligibility
 
-Emissions are split 50% to suppliers / 50% to borrowers, subject to per-asset utilization caps. Distribution is epoch-based and proportional to each participant's TVL share. Eligibility thresholds are governance-bounded:
+| Contract | Purpose |
+|---|---|
+| `src/KSKD.sol` | Fixed-supply ERC-20 token with EIP-2612 permit and holder-initiated burning. |
+| `src/dao/KaskadGovernor.sol` | Epoch-based voting over bounded protocol parameters. |
+| `src/dao/KaskadStrategy.sol` | Voting weight, supplier and borrower eligibility, position snapshots, and TWAB accounting. |
+| `src/dao/KaskadActivityTracker.sol` | User activity tracking, epoch finalization, eligibility checks, and reward accounting. |
+| `src/pools/StKSKDVault.sol` | One-to-one KSKD staking vault with historical balance checkpoints and voting locks. |
+| `src/utils/DecisionParams.sol` | Shared governance decision identifiers and allowed ranges. |
 
-- **Suppliers:** minimum deposit and minimum per-epoch uptime
-- **Borrowers:** minimum LTV and minimum per-epoch uptime
+### Emissions and Rewards
 
-Voters set the active values within bounded ranges defined by `DecisionParams`.
+| Contract | Purpose |
+|---|---|
+| `src/KaskadRewardsController.sol` | Pool-compatible rewards controller with claims, epoch synchronization, reward activation, and undistributed reward rollover. |
+| `src/dao/EmissionManager.sol` | Epoch emission configuration with supplier and borrower allocation and rollover accounting. |
+| `src/dao/EmissionManagerV2.sol` | TVL-weighted per-asset emission configuration with refreshable weights and epoch budget overrides. |
+| `src/dao/KSKDEmissionVault.sol` | Epoch-based KSKD emission schedule and controlled reward funding. |
+| `src/config/kaskad/EpochConfig.sol` | Shared immutable epoch timing configuration. |
 
-## Architecture
+### Fees, Treasury, and Supply Adjustment
 
-### Token & Vesting
+| Contract | Purpose |
+|---|---|
+| `src/revenue-splitter/EpochFeeDistributor.sol` | Settles protocol fees by epoch and distributes voter, operational, supply adjustment, core, and DAO reserve shares. |
+| `src/utils/SupplyAdjustment.sol` | Oracle-priced KSKD buyback and burn in exchange for assets held by the contract. |
+| `src/utils/SupplyAdjustmentV2.sol` | Owner-operated KSKD buyback and burn with a separate guardian rescue path. |
+| `src/utils/Basket4626.sol` | Oracle-valued multi-asset basket with proportional deposits and redemptions. |
 
-| Contract | Description |
-|----------|-------------|
-| `src/KSKD.sol` | ERC-20 governance token (1B fixed supply, burnable) |
-| `src/vesting/TeamVesting.sol` | Team allocation with cliff + linear vesting |
-| `src/vesting/CommunityRoundVesting.sol` | Community round vesting with milestone bonuses |
+### Access and Vesting
 
-### DAO & Governance
+| Contract | Purpose |
+|---|---|
+| `src/access/KaskadRiskSteward.sol` | Selector-restricted risk actions authorized by a threshold of WebAuthn credentials registered to Safe owners. |
+| `src/access/P256Verifier.sol` | P-256 signature verification adapter using OpenZeppelin cryptography. |
+| `src/vesting/CommunityRoundVesting.sol` | Community round vesting with a 10% TGE unlock, 180-day cliff, and 540-day linear vesting period. |
 
-| Contract | Description |
-|----------|-------------|
-| `src/dao/KaskadGovernor.sol` | Epoch-based weighted voting on bounded parameters |
-| `src/dao/KaskadStrategy.sol` | Voting weight and reward eligibility (TVL + staking + loyalty) |
-| `src/dao/KaskadActivityTracker.sol` | Per-user activity tracking and epoch reward finalization |
-| `src/dao/EmissionManager.sol` | Distribution orchestrator for epoch emissions |
-| `src/dao/KSKDEmissionVault.sol` | KSKD reserve backing the emission schedule (39% of supply) |
+Supporting interfaces are located in `src/interfaces`.
 
-### Rewards & Pools
+## Deployment Script
 
-| Contract | Description |
-|----------|-------------|
-| `src/KaskadRewardsController.sol` | Lazy-accrual KSKD reward distribution to suppliers/borrowers |
-| `src/pools/StKSKDVault.sol` | Staking vault with time-weighted entry tracking |
-| `src/pools/GrowthPool.sol` | Milestone-based incentive distribution against TVL targets |
+`script/DeployKaskadTokenomics.s.sol` validates an existing market and tokenomics stack before deploying and wiring the current emission manager, rewards controller, fee distributor, and supply adjustment contracts.
 
-### Revenue & Buyback
-
-| Contract | Description |
-|----------|-------------|
-| `src/revenue-splitter/DaoRevenueSplitter.sol` | DAO treasury split (voters / core / treasury) |
-| `src/revenue-splitter/BasketRevenueSplitter.sol` | Multi-asset revenue aggregation |
-| `src/utils/Basket4626.sol` | Multi-asset ERC-4626-style basket vault for the DAO treasury |
-| `src/utils/SupplyAdjustment.sol` | Permissionless buyback-and-burn via UniswapV2 |
-| `src/utils/DecisionParams.sol` | Governance parameter bounds and validation |
-
-## Build & Test
+## Build and Test
 
 ```bash
-forge install
+git submodule update --init --recursive
 forge build
 forge test
-forge test -vvv
 ```
 
 ## License

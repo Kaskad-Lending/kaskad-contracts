@@ -10,4 +10,3 @@ contract Errors {
     error DuplicateToken();
     error NoTokens();
 }
-

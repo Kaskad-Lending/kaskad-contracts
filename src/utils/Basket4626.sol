@@ -20,7 +20,7 @@ contract Basket4626 is ERC20, ReentrancyGuard, Pausable, AccessControl, Errors {
     uint8 constant DECIMALS_OFFSET = 3;
 
     function _virtualShares() internal pure returns (uint256) {
-        return 10 ** DECIMALS_OFFSET; // 1000
+        return 10 ** DECIMALS_OFFSET;
     }
 
     function _virtualAssets() internal pure returns (uint256) {
@@ -32,6 +32,7 @@ contract Basket4626 is ERC20, ReentrancyGuard, Pausable, AccessControl, Errors {
     error ZeroAmount();
     error BadToken();
     error AdminZero();
+    event OracleSet(address indexed oldOracle, address indexed newOracle);
 
     constructor(
         string memory name_,
@@ -78,6 +79,13 @@ contract Basket4626 is ERC20, ReentrancyGuard, Pausable, AccessControl, Errors {
         if (!exists) {
             tokens.push(t);
         }
+    }
+
+    function setOracle(address oracle_) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        if (oracle_ == address(0)) revert OracleZero();
+        address oldOracle = address(oracle);
+        oracle = IAaveOracle(oracle_);
+        emit OracleSet(oldOracle, oracle_);
     }
 
     function tokensLength() external view returns (uint256) {
@@ -191,8 +199,6 @@ contract Basket4626 is ERC20, ReentrancyGuard, Pausable, AccessControl, Errors {
         whenNotPaused
         returns (address[] memory tkns, uint256[] memory amounts)
     {
-        // Note: redeemProRata uses actual totalSupply (not virtual) because
-        // user is burning real shares and should get proportional real assets
         uint256 ts = totalSupply();
         if (shares == 0 || shares > ts) revert ZeroAmount();
 
@@ -217,7 +223,6 @@ contract Basket4626 is ERC20, ReentrancyGuard, Pausable, AccessControl, Errors {
                 continue;
             }
 
-            // User gets proportional share of real assets
             uint256 out = (q * shares) / ts;
             if (out > 0) {
                 IERC20(t).safeTransfer(receiver, out);
@@ -232,14 +237,10 @@ contract Basket4626 is ERC20, ReentrancyGuard, Pausable, AccessControl, Errors {
         return (ta * balanceOf(account)) / ts;
     }
 
-    // ============ Emergency Pause ============
-
-    /// @notice Pause deposit/redeem operations
     function pause() external onlyRole(DEFAULT_ADMIN_ROLE) {
         _pause();
     }
 
-    /// @notice Unpause operations
     function unpause() external onlyRole(DEFAULT_ADMIN_ROLE) {
         _unpause();
     }

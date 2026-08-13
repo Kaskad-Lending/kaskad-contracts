@@ -16,53 +16,41 @@ abstract contract DecisionParams {
         MILESTONE_TVL_VS_VESTED_SHARE_BPS
     }
 
-    // TVL Participant Thresholds (USD value, 18 decimals, but values are in basis points or direct USD, depending on frontend/backend expectation)
-    uint16 constant TVL_MIN_SUPPLY_USD_MIN = 85; // $85, -15% from base 100
-    uint16 constant TVL_MIN_SUPPLY_USD_BASE = 100; // $100, default
-    uint16 constant TVL_MIN_SUPPLY_USD_MAX = 115; // $115, +15% from base 100
+    uint16 constant TVL_MIN_SUPPLY_USD_MIN = 85;
+    uint16 constant TVL_MIN_SUPPLY_USD_BASE = 100;
+    uint16 constant TVL_MIN_SUPPLY_USD_MAX = 115;
 
-    // TVL Supply Uptime (basis points, 1e4 = 100%)
-    uint16 constant TVL_MIN_SUPPLY_UPTIME_BPS_MIN = 8750; // 87.5%
-    uint16 constant TVL_MIN_SUPPLY_UPTIME_BPS_BASE = 9000; // 90%, default
-    uint16 constant TVL_MIN_SUPPLY_UPTIME_BPS_MAX = 9250; // 92.5%
+    uint16 constant TVL_MIN_SUPPLY_UPTIME_BPS_MIN = 8750;
+    uint16 constant TVL_MIN_SUPPLY_UPTIME_BPS_BASE = 9000;
+    uint16 constant TVL_MIN_SUPPLY_UPTIME_BPS_MAX = 9250;
 
-    // Borrower Incentive: Minimum LTV for extra incentive (basis points)
-    // Whitepaper: "adjustable ±5%, but never below 15%"
-    uint16 constant BORROWER_MIN_LTV_BPS_MIN = 1500; // 15%, floor (cannot go below)
-    uint16 constant BORROWER_MIN_LTV_BPS_BASE = 1500; // 15%, default
-    uint16 constant BORROWER_MIN_LTV_BPS_MAX = 2000; // 20%, +5% from base
+    uint16 constant BORROWER_MIN_LTV_BPS_MIN = 1500;
+    uint16 constant BORROWER_MIN_LTV_BPS_BASE = 1500;
+    uint16 constant BORROWER_MIN_LTV_BPS_MAX = 2000;
 
-    // Borrower Incentive: Minimum borrowing uptime during epoch (basis points)
-    uint16 constant BORROWER_MIN_UPTIME_BPS_MIN = 5000; // 50%
-    uint16 constant BORROWER_MIN_UPTIME_BPS_BASE = 5000; // 50%, default
-    uint16 constant BORROWER_MIN_UPTIME_BPS_MAX = 5500; // 55%
+    uint16 constant BORROWER_MIN_UPTIME_BPS_MIN = 5000;
+    uint16 constant BORROWER_MIN_UPTIME_BPS_BASE = 5000;
+    uint16 constant BORROWER_MIN_UPTIME_BPS_MAX = 5500;
 
-    // Monthly KSKD Emissions: Supplier vs Borrower split (basis points)
-    uint16 constant EMISSION_SUPPLIERS_SHARE_BPS_MIN = 4000; // 40%
-    uint16 constant EMISSION_SUPPLIERS_SHARE_BPS_BASE = 4000; // 40%, default (implied)
-    uint16 constant EMISSION_SUPPLIERS_SHARE_BPS_MAX = 6000; // 60%
+    uint16 constant EMISSION_SUPPLIERS_SHARE_BPS_MIN = 4000;
+    uint16 constant EMISSION_SUPPLIERS_SHARE_BPS_BASE = 4000;
+    uint16 constant EMISSION_SUPPLIERS_SHARE_BPS_MAX = 6000;
 
-    // Recycling Undistributed Borrower Emissions: (to next epoch/burn split, BPS)
-    uint16 constant UNDISTRIBUTED_TO_NEXT_EPOCH_BPS_MIN = 3500; // 35%
-    uint16 constant UNDISTRIBUTED_TO_NEXT_EPOCH_BPS_MAX = 6500; // 65%
+    uint16 constant UNDISTRIBUTED_TO_NEXT_EPOCH_BPS_MIN = 3500;
+    uint16 constant UNDISTRIBUTED_TO_NEXT_EPOCH_BPS_MAX = 6500;
 
-    // DAO Treasury Split: TVL Incentives share (basis points)
-    uint16 constant DAO_TVL_INCENTIVES_SHARE_BPS_MIN = 5000; // 50%
-    uint16 constant DAO_TVL_INCENTIVES_SHARE_BPS_MAX = 8000; // 80%
+    uint16 constant DAO_TVL_INCENTIVES_SHARE_BPS_MIN = 5000;
+    uint16 constant DAO_TVL_INCENTIVES_SHARE_BPS_MAX = 8000;
 
-    // DAO Treasury Split: Burn share (basis points)
-    uint16 constant DAO_BURN_SHARE_BPS_MIN = 1500; // 15%
-    uint16 constant DAO_BURN_SHARE_BPS_MAX = 2000; // 20%
+    uint16 constant DAO_BURN_SHARE_BPS_MIN = 1500;
+    uint16 constant DAO_BURN_SHARE_BPS_MAX = 2000;
 
-    // DAO Treasury Split: Kaspa Core Funding share (basis points)
-    uint16 constant DAO_KASPA_CORE_SHARE_BPS_MIN = 500; // 5%
-    uint16 constant DAO_KASPA_CORE_SHARE_BPS_MAX = 750; // 7.5%
+    uint16 constant DAO_KASPA_CORE_SHARE_BPS_MIN = 500;
+    uint16 constant DAO_KASPA_CORE_SHARE_BPS_MAX = 750;
 
-    // Milestone Budget Split: TVL Participants vs Vested KSKD Holders (basis points)
-    uint16 constant MILESTONE_TVL_VS_VESTED_SHARE_BPS_MIN = 3500; // 35%
-    uint16 constant MILESTONE_TVL_VS_VESTED_SHARE_BPS_MAX = 6500; // 65%
+    uint16 constant MILESTONE_TVL_VS_VESTED_SHARE_BPS_MIN = 3500;
+    uint16 constant MILESTONE_TVL_VS_VESTED_SHARE_BPS_MAX = 6500;
 
-    // ============ Packed Range Values (MIN in lower 16 bits, MAX in upper 16 bits) ============
     uint32 constant TVL_MIN_SUPPLY_USD_RANGE = (uint32(TVL_MIN_SUPPLY_USD_MAX) << 16) | TVL_MIN_SUPPLY_USD_MIN;
 
     uint32 constant TVL_MIN_SUPPLY_UPTIME_BPS_RANGE =

@@ -15,7 +15,6 @@ interface IKaskadStrategy {
         bool borrowerEligible;
     }
 
-    // --- Mutative ---
     function applyDecision(DecisionParams.Decision decision, uint16 valueBps) external;
 
     function syncParticipation(address user) external;
@@ -30,7 +29,6 @@ interface IKaskadStrategy {
 
     function setActivityTracker(address tracker) external;
 
-    // --- View (non-trivial / wraps internal logic) ---
     function votingWeight(address account) external view returns (uint256);
 
     function isEligibleSupplier(address user, uint256 epoch) external view returns (bool);
@@ -39,7 +37,6 @@ interface IKaskadStrategy {
 
     function getProtocolTVL() external view returns (uint256);
 
-    // --- Public state auto-getters (for callsite reference) ---
     function userEpochState(address user)
         external
         view

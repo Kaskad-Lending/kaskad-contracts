@@ -32,8 +32,11 @@ contract KaskadActivityTrackerVariant3Test is Test {
 
         rewards.setAsset(address(asset), REWARD, 18, startTs, EMISSION_PER_SECOND);
 
-        tracker =
-            new KaskadActivityTracker(strategy, KaskadRewardsController(address(rewards)), startTs, EPOCH_DURATION);
+        tracker = new KaskadActivityTracker(
+            strategy, KaskadRewardsController(address(rewards)), startTs, EPOCH_DURATION, address(this)
+        );
+        vm.prank(address(rewards));
+        tracker.registerRewardActivation(address(asset), REWARD, 0, 0);
     }
 
     function testMidEpochFirstDepositUsesEpochStartCache() public {

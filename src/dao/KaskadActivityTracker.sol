@@ -4,32 +4,29 @@ pragma solidity ^0.8.24;
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {IScaledBalanceToken} from "@aave-v3-origin/src/contracts/interfaces/IScaledBalanceToken.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
 import {EpochConfig} from "../config/kaskad/EpochConfig.sol";
 import {IKaskadStrategy} from "../interfaces/IKaskadStrategy.sol";
 import {IKaskadActivityTracker} from "../interfaces/IKaskadActivityTracker.sol";
 import {KaskadRewardsController} from "../KaskadRewardsController.sol";
 
-/// @title KaskadActivityTracker
-/// @notice Tracks user activity and handles epoch-based reward distribution with lazy calculation
-contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
+contract KaskadActivityTracker is EpochConfig, Ownable2Step, IKaskadActivityTracker {
     using SafeERC20 for IERC20;
 
     IKaskadStrategy public immutable STRATEGY;
-    KaskadRewardsController public immutable REWARDS;
+    KaskadRewardsController public REWARDS;
 
-    /// @notice Global snapshots of reward indices at epoch end
-    /// asset => reward => epochId => index
     mapping(address => mapping(address => mapping(uint256 => uint256))) public epochIndexSnapshot;
 
-    /// @notice Last recorded epoch for each asset/reward pair
     mapping(address => mapping(address => uint256)) public lastSnapshotEpoch;
 
-    /// @notice Cached epoch-start index for first user initialization
-    /// @dev Stores index + 1 so zero remains the uninitialized sentinel.
+    mapping(address => mapping(address => uint256)) public rewardActivationEpoch;
+    mapping(address => mapping(address => uint256)) public rewardActivationIndex;
+    mapping(address => mapping(address => bool)) public rewardActivationRegistered;
+
     mapping(address => mapping(address => mapping(uint256 => uint256))) internal _epochStartIndexCache;
 
-    /// @notice User rewards tracking
-    /// user => asset => reward => UserRewards
     mapping(address => mapping(address => mapping(address => UserRewards))) public _userRewards;
 
     struct ProcessContext {
@@ -46,73 +43,50 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         uint64 borrowerSince;
     }
 
-    // ============ TWAB (Time-Weighted Average Balance) State ============
-    // Average-balance-per-epoch reward accounting (resists balance-inflation gaming).
-
-    /// @notice Running cumulative of balance × time (seconds) for each user/asset
     mapping(address => mapping(address => uint256)) public userBalTimeCumulative;
 
-    /// @notice Timestamp of last TWAB update for each user/asset
     mapping(address => mapping(address => uint256)) public userTwabLastUpdate;
 
-    /// @notice Cumulative value at each epoch start boundary
-    /// user => asset => epochId => cumulative
     mapping(address => mapping(address => mapping(uint256 => uint256))) public userEpochStartCumulative;
 
-    /// @notice Last epoch for which epoch start cumulative was recorded
     mapping(address => mapping(address => uint256)) public userTwabLastEpoch;
 
-    // ============ TotalSupply TWAB State ============
-    // Tracks TWAB for totalSupply so the index divisor matches the user TWAB numerator.
+    mapping(address => mapping(address => uint256)) public userTwabFirstEpochPlusOne;
 
-    /// @notice Running cumulative of totalSupply × time (seconds) for each asset
     mapping(address => uint256) public totalSupplyTimeCumulative;
 
-    /// @notice Timestamp of last totalSupply TWAB update for each asset
     mapping(address => uint256) public totalSupplyTwabLastUpdate;
 
-    /// @notice Cumulative value at each epoch start boundary
-    /// asset => epochId => cumulative
     mapping(address => mapping(uint256 => uint256)) public totalSupplyEpochStartCumulative;
 
-    /// @notice Last epoch for which totalSupply epoch start cumulative was recorded
     mapping(address => uint256) public totalSupplyTwabLastEpoch;
 
-    // ============ TWAP TVL Oracle State ============
+    mapping(address => uint256) public totalSupplyTwabFirstEpochPlusOne;
 
-    /// @notice Checkpoint for historical TVL lookback
     struct TvlCheckpoint {
         uint64 timestamp;
         uint192 cumulative;
     }
 
-    /// @notice Cumulative TVL × time (for TWAP calculation)
     uint256 public tvlCumulative;
 
-    /// @notice Last recorded TVL value (used in next accumulation)
     uint256 public lastTvlValue;
 
-    /// @notice Timestamp of last TVL update
     uint256 public lastTvlUpdateTime;
 
-    /// @notice Ring buffer of daily checkpoints for 7-day TWAP
     TvlCheckpoint[8] public tvlCheckpoints;
 
-    /// @notice Current index in checkpoint ring buffer
     uint8 public tvlCheckpointIndex;
 
-    /// @notice Interval between checkpoints
     uint256 public constant TVL_CHECKPOINT_INTERVAL = 1 days;
 
-    /// @notice TWAP lookback period
     uint256 public constant TWAP_PERIOD = 7 days;
 
-    /// @notice Minimum staleness - ignores most recent data for flash loan protection
     uint256 public constant MIN_STALENESS = 1 hours;
 
-    // ============ Errors ============
-
     error OnlyRewardsController();
+
+    event RewardsControllerSet(address indexed rewardsController);
 
     modifier onlyRewardsController() {
         if (msg.sender != address(REWARDS)) revert OnlyRewardsController();
@@ -123,16 +97,39 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         IKaskadStrategy strategy_,
         KaskadRewardsController rewards_,
         uint256 epochStartTimestamp,
-        uint256 epochDuration
-    ) EpochConfig(epochStartTimestamp, epochDuration) {
+        uint256 epochDuration,
+        address admin_
+    ) Ownable(admin_) EpochConfig(epochStartTimestamp, epochDuration) {
         if (address(strategy_) == address(0) || address(rewards_) == address(0)) {
             revert ZeroAddress();
         }
         STRATEGY = strategy_;
         REWARDS = rewards_;
+        emit RewardsControllerSet(address(rewards_));
     }
 
-    /// @notice Handle user action - called on every deposit/withdraw/borrow/repay
+    function setRewardsController(address rewards_) external onlyOwner {
+        if (rewards_ == address(0)) revert ZeroAddress();
+        REWARDS = KaskadRewardsController(rewards_);
+        emit RewardsControllerSet(rewards_);
+    }
+
+    function registerRewardActivation(address asset, address reward, uint256 activationEpoch, uint256 activationIndex)
+        external
+        onlyRewardsController
+    {
+        if (asset == address(0) || reward == address(0)) revert ZeroAddress();
+        if (rewardActivationRegistered[asset][reward]) return;
+
+        rewardActivationRegistered[asset][reward] = true;
+        rewardActivationEpoch[asset][reward] = activationEpoch;
+        rewardActivationIndex[asset][reward] = activationIndex;
+        lastSnapshotEpoch[asset][reward] = activationEpoch;
+        _epochStartIndexCache[asset][reward][activationEpoch] = activationIndex + 1;
+
+        emit RewardActivationRegistered(asset, reward, activationEpoch, activationIndex);
+    }
+
     function handleAction(address asset, address user, uint256 totalSupply, uint256 userBalance)
         external
         onlyRewardsController
@@ -144,17 +141,16 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         uint256 numRewards = REWARDS.getAssetAvailableRewardsCount(asset);
         for (uint128 r = 0; r < numRewards; ++r) {
             address reward = REWARDS.getAssetReward(asset, r);
-            UserRewards storage ur = _userRewards[user][asset][reward];
-            if (!ur.initialized) {
-                ur.userIndex = uint128(_getEpochStartIndexForInitialization(asset, reward, currentEpoch));
-                ur.lastClaimedEpoch = uint64(currentEpoch);
-                ur.initialized = true;
-            }
+            _initializeUserReward(_userRewards[user][asset][reward], asset, reward, currentEpoch);
         }
 
         _updateUserTwab(user, asset, currentEpoch, userBalance);
         _updateTotalSupplyTwab(asset, currentEpoch, totalSupply);
         _closeForAsset(user, asset, currentEpoch);
+        _syncAndFinalizeEligibility(user, currentEpoch);
+    }
+
+    function _syncAndFinalizeEligibility(address user, uint256 currentEpoch) internal {
         (,,, uint64 oldSupplierSince, uint64 oldBorrowerSince,,,) = STRATEGY.userEpochState(user);
         STRATEGY.syncParticipation(user);
         (,,,,,, bool supplierEligible, bool borrowerEligible) = STRATEGY.userEpochState(user);
@@ -188,7 +184,10 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
 
             for (uint128 r = 0; r < numRewards; ++r) {
                 address reward = REWARDS.getAssetReward(ctx.asset, r);
-                _settleReward(ctx, reward, _userRewards[user][ctx.asset][reward]);
+                UserRewards storage ur = _userRewards[user][ctx.asset][reward];
+                if (!_initializeUserReward(ur, ctx.asset, reward, currentEpoch)) continue;
+                if (ur.lastClaimedEpoch >= ctx.currentEpoch) continue;
+                _settleReward(ctx, reward, ur);
             }
         }
 
@@ -202,6 +201,19 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
             _updateUserTwab(user, asset, currentEpoch, IScaledBalanceToken(asset).scaledBalanceOf(user));
             _updateTotalSupplyTwab(asset, currentEpoch, IScaledBalanceToken(asset).scaledTotalSupply());
             _closeForAsset(user, asset, currentEpoch);
+        }
+        _syncAndFinalizeEligibility(user, currentEpoch);
+    }
+
+    function snapshotPreviousEpochs() external onlyRewardsController {
+        uint256 currentEpoch = current();
+        if (currentEpoch == 0) return;
+
+        address[] memory assets = REWARDS.getAssetsList();
+        for (uint256 i = 0; i < assets.length; ++i) {
+            address asset = assets[i];
+            _updateTotalSupplyTwab(asset, currentEpoch, IScaledBalanceToken(asset).scaledTotalSupply());
+            _maybeSnapshotPreviousEpoch(asset, currentEpoch);
         }
     }
 
@@ -222,17 +234,35 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         for (uint128 r = 0; r < numRewards; ++r) {
             address reward = REWARDS.getAssetReward(ctx.asset, r);
             UserRewards storage ur = _userRewards[ctx.user][ctx.asset][reward];
-            if (!ur.initialized || ur.lastClaimedEpoch >= ctx.currentEpoch) continue;
+            if (!_initializeUserReward(ur, ctx.asset, reward, currentEpoch)) continue;
+            if (ur.lastClaimedEpoch >= ctx.currentEpoch) continue;
             _settleReward(ctx, reward, ur);
         }
     }
 
+    function _initializeUserReward(UserRewards storage ur, address asset, address reward, uint256 currentEpoch)
+        internal
+        returns (bool)
+    {
+        if (ur.initialized) return true;
+        if (!rewardActivationRegistered[asset][reward]) return false;
+
+        uint256 activationEpoch = rewardActivationEpoch[asset][reward];
+        if (currentEpoch < activationEpoch) return false;
+
+        ur.userIndex = uint128(rewardActivationIndex[asset][reward]);
+        ur.lastClaimedEpoch = uint64(activationEpoch);
+        ur.initialized = true;
+        return true;
+    }
+
     function _settleReward(ProcessContext memory ctx, address reward, UserRewards storage ur) internal {
         uint256 processedEpoch = ur.lastClaimedEpoch;
+        uint256 startIndex = ur.userIndex;
         if (ctx.eligibleSince != 0 && processedEpoch < ctx.eligibleEpoch) {
             processedEpoch = ctx.eligibleEpoch;
+            startIndex = _getEpochStartIndexForInitialization(ctx.asset, reward, processedEpoch);
         }
-        uint256 startIndex = ur.userIndex;
 
         while (processedEpoch < ctx.currentEpoch) {
             uint256 snapshotEpoch = _findNextSnapshot(ctx.asset, reward, processedEpoch, ctx.currentEpoch);
@@ -275,12 +305,22 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         uint256 numRewards = REWARDS.getAssetAvailableRewardsCount(asset);
         for (uint128 r = 0; r < numRewards; ++r) {
             address reward = REWARDS.getAssetReward(asset, r);
+            if (!rewardActivationRegistered[asset][reward]) continue;
+            uint256 activationEpoch = rewardActivationEpoch[asset][reward];
+            if (currentEpoch <= activationEpoch) continue;
+            if (lastSnapshotEpoch[asset][reward] < activationEpoch) {
+                lastSnapshotEpoch[asset][reward] = activationEpoch;
+            }
             if (lastSnapshotEpoch[asset][reward] < currentEpoch) _snapshotEpoch(asset, reward, currentEpoch);
         }
     }
 
     function _snapshotEpoch(address asset, address reward, uint256 currentEpoch) internal {
-        for (uint256 e = lastSnapshotEpoch[asset][reward]; e < currentEpoch; ++e) {
+        uint256 activationEpoch = rewardActivationEpoch[asset][reward];
+        uint256 fromEpoch =
+            lastSnapshotEpoch[asset][reward] < activationEpoch ? activationEpoch : lastSnapshotEpoch[asset][reward];
+
+        for (uint256 e = fromEpoch; e < currentEpoch; ++e) {
             uint256 actualTotalSupply = _getTotalSupplyTwabForEpoch(asset, e);
             if (actualTotalSupply == 0) actualTotalSupply = IScaledBalanceToken(asset).scaledTotalSupply();
             uint256 index = REWARDS.updateRewardIndexForTracker(asset, reward, actualTotalSupply, EpochConfig.end(e));
@@ -352,8 +392,6 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         return ((effectiveEnd - effectiveStart) * 10000) / EpochConfig.DURATION >= thresholdBps;
     }
 
-    // ============ TWAB Functions ============
-
     function _updateUserTwab(address user, address asset, uint256 currentEpoch, uint256 currentBalance) internal {
         uint256 lastUpdate = userTwabLastUpdate[user][asset];
 
@@ -361,6 +399,7 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
             userTwabLastUpdate[user][asset] = block.timestamp;
             userEpochStartCumulative[user][asset][currentEpoch] = 0;
             userTwabLastEpoch[user][asset] = currentEpoch;
+            userTwabFirstEpochPlusOne[user][asset] = currentEpoch + 1;
             return;
         }
 
@@ -380,7 +419,6 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         userTwabLastUpdate[user][asset] = block.timestamp;
     }
 
-    /// @notice Get time-weighted average balance for a user/asset during a specific epoch
     function _getUserTwabForEpoch(address user, address asset, uint256 epochId) internal view returns (uint256) {
         uint256 lastUpdate = userTwabLastUpdate[user][asset];
         if (lastUpdate == 0) return 0;
@@ -390,6 +428,9 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         uint256 cumStored = userBalTimeCumulative[user][asset];
         uint256 lastEpoch = userTwabLastEpoch[user][asset];
         uint256 currentBalance = IScaledBalanceToken(asset).scaledBalanceOf(user);
+        uint256 firstEpochPlusOne = userTwabFirstEpochPlusOne[user][asset];
+
+        if (firstEpochPlusOne != 0 && epochId + 1 < firstEpochPlusOne) return 0;
 
         uint256 cumAtStart;
         if (epochId <= lastEpoch) {
@@ -404,7 +445,9 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         if (epochId + 1 <= lastEpoch) {
             cumAtEnd = userEpochStartCumulative[user][asset][epochId + 1];
         } else if (lastUpdate >= epochEnd) {
-            cumAtEnd = cumStored - currentBalance * (lastUpdate - epochEnd);
+            uint256 backfill = currentBalance * (lastUpdate - epochEnd);
+            if (cumStored <= backfill) return 0;
+            cumAtEnd = cumStored - backfill;
         } else {
             cumAtEnd = cumStored + currentBalance * (epochEnd - lastUpdate);
         }
@@ -420,6 +463,7 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
             totalSupplyTwabLastUpdate[asset] = block.timestamp;
             totalSupplyEpochStartCumulative[asset][currentEpoch] = 0;
             totalSupplyTwabLastEpoch[asset] = currentEpoch;
+            totalSupplyTwabFirstEpochPlusOne[asset] = currentEpoch + 1;
             return;
         }
 
@@ -439,7 +483,6 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         totalSupplyTwabLastUpdate[asset] = block.timestamp;
     }
 
-    /// @notice Get time-weighted average totalSupply for an asset during a specific epoch
     function _getTotalSupplyTwabForEpoch(address asset, uint256 epochId) internal view returns (uint256) {
         uint256 lastUpdate = totalSupplyTwabLastUpdate[asset];
         if (lastUpdate == 0) return 0;
@@ -449,6 +492,9 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         uint256 cumStored = totalSupplyTimeCumulative[asset];
         uint256 lastEpoch = totalSupplyTwabLastEpoch[asset];
         uint256 currentTotalSupply = IScaledBalanceToken(asset).scaledTotalSupply();
+        uint256 firstEpochPlusOne = totalSupplyTwabFirstEpochPlusOne[asset];
+
+        if (firstEpochPlusOne != 0 && epochId + 1 < firstEpochPlusOne) return 0;
 
         uint256 cumAtStart;
         if (epochId <= lastEpoch) {
@@ -463,7 +509,9 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         if (epochId + 1 <= lastEpoch) {
             cumAtEnd = totalSupplyEpochStartCumulative[asset][epochId + 1];
         } else if (lastUpdate >= epochEnd) {
-            cumAtEnd = cumStored - currentTotalSupply * (lastUpdate - epochEnd);
+            uint256 backfill = currentTotalSupply * (lastUpdate - epochEnd);
+            if (cumStored <= backfill) return 0;
+            cumAtEnd = cumStored - backfill;
         } else {
             cumAtEnd = cumStored + currentTotalSupply * (epochEnd - lastUpdate);
         }
@@ -472,25 +520,25 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         return (cumAtEnd - cumAtStart) / DURATION;
     }
 
-    // ============ TWAP TVL Oracle Functions ============
+    function getUserTwabForEpoch(address user, address asset, uint256 epochId) external view returns (uint256) {
+        return _getUserTwabForEpoch(user, asset, epochId);
+    }
 
-    /// @notice Update the TVL accumulator - called on every user action
-    /// @dev Uses previous TVL value for accumulation to prevent flash loan manipulation
+    function getTotalSupplyTwabForEpoch(address asset, uint256 epochId) external view returns (uint256) {
+        return _getTotalSupplyTwabForEpoch(asset, epochId);
+    }
+
     function _updateTvlAccumulator() internal {
         uint256 elapsed = block.timestamp - lastTvlUpdateTime;
         if (elapsed == 0) return;
 
-        // Accumulate OLD TVL × elapsed time (not current TVL!)
-        // This means flash loans in current tx don't affect the cumulative
         if (lastTvlUpdateTime > 0) {
             tvlCumulative += lastTvlValue * elapsed;
         }
 
-        // Snapshot current TVL for NEXT accumulation
         lastTvlValue = STRATEGY.getProtocolTVL();
         lastTvlUpdateTime = block.timestamp;
 
-        // Record daily checkpoint for historical lookback
         TvlCheckpoint storage lastCp = tvlCheckpoints[tvlCheckpointIndex];
         if (block.timestamp >= uint256(lastCp.timestamp) + TVL_CHECKPOINT_INTERVAL || lastCp.timestamp == 0) {
             tvlCheckpointIndex = (tvlCheckpointIndex + 1) % 8;
@@ -499,10 +547,6 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         }
     }
 
-    /// @notice Find the checkpoint closest to (but before) a target timestamp
-    /// @param targetTime The timestamp to find a checkpoint before
-    /// @return timestamp The checkpoint timestamp (0 if not found)
-    /// @return cumulative The cumulative value at that checkpoint
     function _findCheckpointBefore(uint256 targetTime) internal view returns (uint256 timestamp, uint256 cumulative) {
         uint256 bestTime = 0;
         uint256 bestCumulative = 0;
@@ -520,42 +564,30 @@ contract KaskadActivityTracker is EpochConfig, IKaskadActivityTracker {
         return (bestTime, bestCumulative);
     }
 
-    /// @notice Get Time-Weighted Average TVL over the TWAP period
-    /// @dev Returns 0 if insufficient history. Uses staleness threshold to ignore recent data.
-    /// @return Average TVL over the period, or 0 if not enough data
     function getTwapTVL() external view returns (uint256) {
-        // Find checkpoint approximately TWAP_PERIOD ago
         uint256 targetTime = block.timestamp - TWAP_PERIOD;
         (uint256 pastTime, uint256 pastCumulative) = _findCheckpointBefore(targetTime);
 
-        // Need at least one historical checkpoint
         if (pastTime == 0) return 0;
 
-        // Calculate current cumulative, but ignore data from last MIN_STALENESS
-        // This protects against flash loan manipulation
         uint256 safeTime = block.timestamp > MIN_STALENESS ? block.timestamp - MIN_STALENESS : 0;
 
-        // If last update was after safe time, use last update time
         if (lastTvlUpdateTime > safeTime) {
             safeTime = lastTvlUpdateTime;
         }
 
-        // Can't calculate if safe time is before our past checkpoint
         if (safeTime <= pastTime) return 0;
 
-        // Calculate cumulative up to safe time
         uint256 elapsed = safeTime - lastTvlUpdateTime;
         uint256 currentCumulative = tvlCumulative;
         if (elapsed > 0 && lastTvlUpdateTime > 0) {
             currentCumulative += lastTvlValue * elapsed;
         }
 
-        // TWAP = (cumulative_now - cumulative_past) / time_delta
         uint256 timeDelta = safeTime - pastTime;
         return (currentCumulative - pastCumulative) / timeDelta;
     }
 
-    /// @notice Check if TWAP oracle has enough history
     function hasTwapHistory() external view returns (bool) {
         uint256 targetTime = block.timestamp - TWAP_PERIOD;
         (uint256 pastTime,) = _findCheckpointBefore(targetTime);

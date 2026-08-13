@@ -5,10 +5,12 @@ out/
 # Build reports
 reports/
 
-# Ignores development broadcast logs
-!/broadcast
-/broadcast/*/31337/
-/broadcast/**/dry-run/
+/lib/solidity-lib/
+/lib/v2-core/
+/lib/v2-periphery/
+
+# Broadcast logs
+/broadcast/
 
 # Docs
 docs/

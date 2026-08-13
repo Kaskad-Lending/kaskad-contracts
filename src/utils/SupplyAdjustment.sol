@@ -14,25 +14,18 @@ import {IPriceOracleSentinel} from "@aave-v3-origin/src/contracts/interfaces/IPr
 import {KSKD} from "../KSKD.sol";
 import {Basket4626} from "./Basket4626.sol";
 
-/// @title SupplyAdjustment
-/// @notice Permissionless buyback-and-burn mechanism for KSKD token
-/// @dev Keeper-executed model: keeper provides KSKD, receives underlying assets
-///      Keeper is incentivized by a discount (slippageBps) on oracle price
 contract SupplyAdjustment is Initializable, Ownable, Pausable, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
-    // ============ State ============
     KSKD public KSKD_TOKEN;
     IAaveOracle public ORACLE;
     Basket4626 public BASKET;
-    uint16 public slippageBps; // Discount keeper gets (100 = 1%)
+    uint16 public slippageBps;
 
-    // ============ Constants ============
-    uint16 public constant MIN_SLIPPAGE_BPS = 100; // 1%
-    uint16 public constant MAX_SLIPPAGE_BPS = 500; // 5%
-    uint16 public constant DEFAULT_SLIPPAGE_BPS = 200; // 2%
+    uint16 public constant MIN_SLIPPAGE_BPS = 100;
+    uint16 public constant MAX_SLIPPAGE_BPS = 500;
+    uint16 public constant DEFAULT_SLIPPAGE_BPS = 200;
 
-    // ============ Errors ============
     error ZeroAddress();
     error ZeroAmount();
     error SlippageOutOfBounds();
@@ -40,14 +33,14 @@ contract SupplyAdjustment is Initializable, Ownable, Pausable, ReentrancyGuard {
     error InsufficientBalance();
     error OracleSentinelCheckFailed();
 
-    // ============ Events ============
     event SlippageUpdated(uint16 oldBps, uint16 newBps);
     event BuybackExecuted(address indexed keeper, address indexed asset, uint256 assetAmount, uint256 kskdBurned);
     event BasketRedeemed(uint256 sharesRedeemed, uint256 assetsReceived);
+    event OracleSet(address indexed oldOracle, address indexed newOracle);
+    event BasketSet(address indexed oldBasket, address indexed newBasket);
 
     constructor() Ownable(msg.sender) {}
 
-    /// @notice Initialize contract (one-time)
     function initialize(KSKD kskd_, IAaveOracle oracle_, Basket4626 basket_, address admin_) external initializer {
         if (address(kskd_) == address(0) || address(oracle_) == address(0)) {
             revert ZeroAddress();
@@ -64,15 +57,26 @@ contract SupplyAdjustment is Initializable, Ownable, Pausable, ReentrancyGuard {
         _transferOwnership(admin_);
     }
 
-    /// @notice Update slippage/discount tolerance (1-5% range)
     function setSlippage(uint16 newSlippageBps) external onlyOwner {
         if (newSlippageBps < MIN_SLIPPAGE_BPS || newSlippageBps > MAX_SLIPPAGE_BPS) revert SlippageOutOfBounds();
         emit SlippageUpdated(slippageBps, newSlippageBps);
         slippageBps = newSlippageBps;
     }
 
-    /// @notice Redeem Basket shares to underlying tokens
-    /// @dev Call this before executeAdjustment if contract holds Basket shares
+    function setOracle(address oracle_) external onlyOwner {
+        if (oracle_ == address(0)) revert ZeroAddress();
+        address oldOracle = address(ORACLE);
+        ORACLE = IAaveOracle(oracle_);
+        emit OracleSet(oldOracle, oracle_);
+    }
+
+    function setBasket(address basket_) external onlyOwner {
+        if (basket_ == address(0)) revert ZeroAddress();
+        address oldBasket = address(BASKET);
+        BASKET = Basket4626(basket_);
+        emit BasketSet(oldBasket, basket_);
+    }
+
     function redeemBasketShares() external nonReentrant whenNotPaused {
         uint256 shares = IERC20(address(BASKET)).balanceOf(address(this));
         if (shares == 0) return;
@@ -87,12 +91,6 @@ contract SupplyAdjustment is Initializable, Ownable, Pausable, ReentrancyGuard {
         emit BasketRedeemed(shares, totalAssets);
     }
 
-    // ============ Core Logic ============
-
-    /// @notice Execute buyback: keeper provides KSKD, receives assets
-    /// @param asset Asset to receive from contract
-    /// @param assetAmount Amount of asset to receive
-    /// @dev Keeper must have approved KSKD_TOKEN to this contract
     function executeAdjustment(address asset, uint256 assetAmount) external nonReentrant whenNotPaused {
         if (asset == address(0)) revert ZeroAddress();
         if (assetAmount == 0) revert ZeroAmount();
@@ -105,14 +103,11 @@ contract SupplyAdjustment is Initializable, Ownable, Pausable, ReentrancyGuard {
         IERC20(address(KSKD_TOKEN)).safeTransferFrom(msg.sender, address(this), requiredKskd);
         KSKD_TOKEN.burn(requiredKskd);
 
-        // 3. Send assets to keeper
         IERC20(asset).safeTransfer(msg.sender, assetAmount);
 
         emit BuybackExecuted(msg.sender, asset, assetAmount, requiredKskd);
     }
 
-    /// @notice Calculate KSKD required to receive given assets
-    /// @dev Applies discount (slippageBps) as keeper incentive
     function getRequiredKskd(address asset, uint256 assetAmount) public view returns (uint256) {
         uint256 assetPrice = ORACLE.getAssetPrice(asset);
         uint256 kskdPrice = ORACLE.getAssetPrice(address(KSKD_TOKEN));
@@ -135,14 +130,10 @@ contract SupplyAdjustment is Initializable, Ownable, Pausable, ReentrancyGuard {
         return requiredKskd;
     }
 
-    // ============ Emergency Pause ============
-
-    /// @notice Pause buyback operations
     function pause() external onlyOwner {
         _pause();
     }
 
-    /// @notice Unpause operations
     function unpause() external onlyOwner {
         _unpause();
     }

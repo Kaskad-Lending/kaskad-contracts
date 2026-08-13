@@ -13,7 +13,7 @@ import {IAaveOracle} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.
 import {IPool} from "@aave-v3-origin/src/contracts/interfaces/IPool.sol";
 import {DataTypes} from "@aave-v3-origin/src/contracts/protocol/libraries/types/DataTypes.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {ERC20Mintable} from "../../src/mocks/ERC20Mintable.sol";
+import {ERC20Mintable} from "../mocks/ERC20Mintable.sol";
 import {KSKD} from "../../src/KSKD.sol";
 import {SupplyAdjustment} from "../../src/utils/SupplyAdjustment.sol";
 import {KaskadGovernor} from "../../src/dao/KaskadGovernor.sol";
@@ -63,6 +63,10 @@ contract MockActivityTracker {
     function handleAction(address, address, uint256, uint256) external {
         handleCalled = true;
     }
+
+    function snapshotPreviousEpochs() external {}
+
+    function registerRewardActivation(address, address, uint256, uint256) external {}
 }
 
 contract MockSupplyAdjustment {
@@ -89,8 +93,9 @@ contract RewardsHarness is KaskadRewardsController {
         address supply,
         uint256 epochStartTimestamp,
         uint256 epochDuration,
+        address admin,
         address pauser
-    ) KaskadRewardsController(em, oracle, strat, supply, epochStartTimestamp, epochDuration, pauser) {}
+    ) KaskadRewardsController(em, oracle, strat, supply, epochStartTimestamp, epochDuration, admin, pauser) {}
 
     function seedAsset(
         address asset,
@@ -111,6 +116,11 @@ contract RewardsHarness is KaskadRewardsController {
         a.rewards[reward].distributionEnd = endTs;
         _rewardsList.push(reward);
         _assetsList.push(asset);
+        _registerRewardActivation(asset, reward);
+    }
+
+    function setRewardLastUpdate(address asset, address reward, uint32 timestamp) external {
+        _assets[asset].rewards[reward].lastUpdateTimestamp = timestamp;
     }
 }
 
@@ -340,6 +350,7 @@ contract RewardsControllerCoverageTest is Test {
             address(supplyAdj),
             block.timestamp,
             30 days,
+            address(this),
             address(this)
         );
         controller.initialize(address(tracker));
@@ -352,10 +363,10 @@ contract RewardsControllerCoverageTest is Test {
         vm.prank(address(tracker));
         controller.recordUndistributed(address(supplyAdj), 1 ether);
         vm.warp(block.timestamp + 31 days);
-        controller.syncEpochs();
+        controller.syncEpochs(0);
         assertEq(supplyAdj.burned(), 0.5 ether);
-        assertEq(controller.getUndistributed(0, address(supplyAdj)), 0);
-        assertEq(controller.getRecycledForEpoch(1, address(supplyAdj)), 0.5 ether);
+        assertEq(controller.undistributedPerEpoch(0, address(supplyAdj)), 0);
+        assertEq(controller.recycledForEpoch(1, address(supplyAdj)), 0.5 ether);
         assertEq(lastRolloverEpoch, 1);
         assertEq(lastRolloverAmount, 0.5 ether);
     }
@@ -364,20 +375,38 @@ contract RewardsControllerCoverageTest is Test {
         vm.warp(block.timestamp + 31 days);
         vm.prank(address(tracker));
         controller.recordUndistributed(address(supplyAdj), 1);
-        assertEq(controller.getUndistributed(1, address(supplyAdj)), 1);
+        assertEq(controller.undistributedPerEpoch(1, address(supplyAdj)), 1);
     }
 
     function testSyncEpochsNoopsWhenNothingFinished() public {
-        controller.syncEpochs();
+        controller.syncEpochs(0);
         vm.warp(block.timestamp + 31 days);
-        controller.syncEpochs();
+        controller.syncEpochs(0);
         assertEq(controller.nextEpochToProcess(), 1);
     }
 
     function testUpdateRewardIndexForTracker() public {
+        vm.warp(block.timestamp + 1);
         vm.prank(address(tracker));
         uint256 idx = controller.updateRewardIndexForTracker(address(aToken), address(reward), 1, 0);
         assertGt(idx, 0);
+    }
+
+    function testUpdateRewardIndexForTrackerRejectsLatePastSnapshot() public {
+        vm.warp(block.timestamp + 100);
+        controller.setRewardLastUpdate(address(aToken), address(reward), uint32(block.timestamp - 1));
+
+        vm.prank(address(tracker));
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                KaskadRewardsController.EpochSnapshotOutOfOrder.selector,
+                address(aToken),
+                address(reward),
+                block.timestamp - 1,
+                block.timestamp - 2
+            )
+        );
+        controller.updateRewardIndexForTracker(address(aToken), address(reward), 1, block.timestamp - 2);
     }
 
     function testClaimRewardsCallsTrackerAndTransfers() public {
@@ -385,7 +414,7 @@ contract RewardsControllerCoverageTest is Test {
         address[] memory assets = new address[](1);
         assets[0] = address(aToken);
         uint256 claimed = controller.claimRewards(assets, type(uint256).max, address(this), address(reward));
-        // claim includes initial accrued (100 ether) + pending from _updateDataMultiple
+
         assertGe(claimed, 100 ether);
         assertEq(reward.balanceOf(address(this)), claimed);
         assertEq(tracker.lastUser(), address(this));
@@ -397,7 +426,7 @@ contract RewardsControllerCoverageTest is Test {
         assets[0] = address(aToken);
         (address[] memory rewardsList, uint256[] memory amounts) = controller.claimAllRewards(assets, address(this));
         assertEq(rewardsList[0], address(reward));
-        // claim includes initial accrued (100 ether) + pending from _updateDataMultiple
+
         assertGe(amounts[0], 100 ether);
         assertEq(reward.balanceOf(address(this)), amounts[0]);
     }
@@ -436,7 +465,7 @@ contract StrategyCoverageTest is Test {
         data = new MockDataProvider();
         basket = new ERC20Mintable("B", "B", 18);
         underlying = new ERC20Mintable("U", "U", 18);
-        kskd = new KSKD("K", "K", address(this), address(this), address(this), address(this));
+        kskd = new KSKD(address(this));
         gov = new MockGovernor();
         aToken = new ERC20Mintable("a", "a", 18);
         debt = new ERC20Mintable("d", "d", 18);
@@ -449,27 +478,27 @@ contract StrategyCoverageTest is Test {
         strategy = new StrategyHarness(basket, kskd, provider, address(this), block.timestamp, 30 days);
         strategy.initialize(KaskadGovernor(address(gov)), address(0xBEEF));
         vm.prank(address(gov));
-        strategy.applyDecision(DecisionParams.Decision.TVL_MIN_SUPPLY_USD, 1);
+        strategy.applyDecision(DecisionParams.Decision.TVL_MIN_SUPPLY_USD, 85);
         vm.prank(address(gov));
-        strategy.applyDecision(DecisionParams.Decision.TVL_MIN_SUPPLY_UPTIME_BPS, 1);
+        strategy.applyDecision(DecisionParams.Decision.TVL_MIN_SUPPLY_UPTIME_BPS, 8750);
         vm.prank(address(gov));
-        strategy.applyDecision(DecisionParams.Decision.BORROWER_MIN_LTV_BPS, 1);
+        strategy.applyDecision(DecisionParams.Decision.BORROWER_MIN_LTV_BPS, 1500);
         vm.prank(address(gov));
-        strategy.applyDecision(DecisionParams.Decision.BORROWER_MIN_UPTIME_BPS, 1);
+        strategy.applyDecision(DecisionParams.Decision.BORROWER_MIN_UPTIME_BPS, 5000);
     }
 
     function testApplyDecisionCoversAllBranches() public {
         vm.startPrank(address(gov));
-        strategy.applyDecision(DecisionParams.Decision.TVL_MIN_SUPPLY_USD, 1);
-        strategy.applyDecision(DecisionParams.Decision.TVL_MIN_SUPPLY_UPTIME_BPS, 200);
-        strategy.applyDecision(DecisionParams.Decision.BORROWER_MIN_LTV_BPS, 300);
-        strategy.applyDecision(DecisionParams.Decision.BORROWER_MIN_UPTIME_BPS, 400);
-        strategy.applyDecision(DecisionParams.Decision.EMISSION_SUPPLIERS_SHARE_BPS, 500);
-        strategy.applyDecision(DecisionParams.Decision.UNDISTRIBUTED_TO_NEXT_EPOCH_BPS, 600);
-        strategy.applyDecision(DecisionParams.Decision.DAO_TVL_INCENTIVES_SHARE_BPS, 700);
-        strategy.applyDecision(DecisionParams.Decision.DAO_BURN_SHARE_BPS, 800);
-        strategy.applyDecision(DecisionParams.Decision.DAO_KASPA_CORE_SHARE_BPS, 900);
-        strategy.applyDecision(DecisionParams.Decision.MILESTONE_TVL_VS_VESTED_SHARE_BPS, 1000);
+        strategy.applyDecision(DecisionParams.Decision.TVL_MIN_SUPPLY_USD, 100);
+        strategy.applyDecision(DecisionParams.Decision.TVL_MIN_SUPPLY_UPTIME_BPS, 9000);
+        strategy.applyDecision(DecisionParams.Decision.BORROWER_MIN_LTV_BPS, 1500);
+        strategy.applyDecision(DecisionParams.Decision.BORROWER_MIN_UPTIME_BPS, 5000);
+        strategy.applyDecision(DecisionParams.Decision.EMISSION_SUPPLIERS_SHARE_BPS, 4000);
+        strategy.applyDecision(DecisionParams.Decision.UNDISTRIBUTED_TO_NEXT_EPOCH_BPS, 3500);
+        strategy.applyDecision(DecisionParams.Decision.DAO_TVL_INCENTIVES_SHARE_BPS, 5000);
+        strategy.applyDecision(DecisionParams.Decision.DAO_BURN_SHARE_BPS, 1500);
+        strategy.applyDecision(DecisionParams.Decision.DAO_KASPA_CORE_SHARE_BPS, 500);
+        strategy.applyDecision(DecisionParams.Decision.MILESTONE_TVL_VS_VESTED_SHARE_BPS, 3500);
         vm.stopPrank();
     }
 
@@ -479,7 +508,7 @@ contract StrategyCoverageTest is Test {
         strategy.setActivityTracker(tracker);
         vm.prank(tracker);
         strategy.syncParticipation(address(this));
-        vm.warp(block.timestamp + 2 hours);
+        vm.warp(strategy.end(0));
         assertTrue(strategy.isEligibleSupplier(address(this), gov.currentEpoch()));
         assertTrue(strategy.isEligibleBorrower(address(this), gov.currentEpoch()));
     }
