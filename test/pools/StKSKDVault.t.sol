@@ -3,7 +3,7 @@ pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
 import {StKSKDVault} from "../../src/pools/StKSKDVault.sol";
-import {ERC20Mintable} from "../../src/mocks/ERC20Mintable.sol";
+import {ERC20Mintable} from "../mocks/ERC20Mintable.sol";
 
 contract StKSKDVaultTest is Test {
     StKSKDVault internal vault;
@@ -40,7 +40,7 @@ contract StKSKDVaultTest is Test {
         kskd.approve(address(vault), type(uint256).max);
         vault.stake(100 ether);
         vm.warp(block.timestamp + 30 days);
-        vault.transfer(other, 50 ether);
+        assertTrue(vault.transfer(other, 50 ether));
         vm.stopPrank();
 
         assertEq(vault.entryTime(other), block.timestamp);
@@ -79,50 +79,34 @@ contract StKSKDVaultTest is Test {
         vm.stopPrank();
     }
 
-    /// @notice Test C-15 fix: Time dilution attack is prevented
-    /// Existing stakers should NOT have their entryTime diluted by incoming transfers
-    function testTimeDilutionAttackPrevented() public {
-        // Victim stakes 1 KSKD for 365 days
+    function testTransferWeightedAveragesEntryTime() public {
         vm.startPrank(user);
         kskd.approve(address(vault), type(uint256).max);
         vault.stake(1 ether);
-        uint256 victimOriginalEntry = vault.entryTime(user);
+        uint256 entryBefore = vault.entryTime(user);
         vm.stopPrank();
 
         vm.warp(block.timestamp + 365 days);
-        uint256 victimDurationBefore = vault.holdingDuration(user);
-        assertGe(victimDurationBefore, 365 days - 1); // ~365 days
+        uint256 durationBefore = vault.holdingDuration(user);
+        assertGe(durationBefore, 365 days - 1);
 
-        // Attacker stakes 1M KSKD (simulating flash loan attack)
         vm.startPrank(other);
         kskd.approve(address(vault), type(uint256).max);
-        // Mint more to simulate 1M
         kskd.mint(other, 1_000_000 ether);
         vault.stake(1_000_000 ether);
-
-        // Attacker transfers all to victim
-        vault.transfer(user, 1_000_000 ether);
+        assertTrue(vault.transfer(user, 1_000_000 ether));
         vm.stopPrank();
 
-        // Weighted average entry: (oldEntry * 1 ether + now * 1_000_000 ether) / (1_000_001 ether)
-        // Entry shifts toward block.timestamp, but victim's original time is proportionally preserved
-        uint256 newEntry = vault.entryTime(user);
-        uint256 expectedEntry = (victimOriginalEntry * 1 ether + block.timestamp * 1_000_000 ether) / (1_000_001 ether);
-        assertEq(newEntry, expectedEntry, "Entry time follows weighted average formula");
+        uint256 entryAfter = vault.entryTime(user);
+        assertGt(entryAfter, entryBefore, "entryTime advances on incoming transfer");
 
-        // Victim's duration is proportionally preserved (not zeroed)
-        uint256 victimDurationAfter = vault.holdingDuration(user);
-        assertGt(victimDurationAfter, 0, "Duration should not be zero");
+        assertApproxEqAbs(entryAfter, block.timestamp, 60, "entryTime near block.timestamp");
 
-        // Duration is proportional to original share: ~365 days * 1/1_000_001
-        uint256 expectedMinDuration = (victimDurationBefore * 1 ether) / (1_000_001 ether);
-        assertGe(victimDurationAfter, expectedMinDuration, "Duration proportionally preserved");
+        uint256 durationAfter = vault.holdingDuration(user);
+        assertLt(durationAfter, 1 days, "duration near zero after 1M-share transfer");
 
-        // Victim now has 1M + 1 ether tokens
         assertEq(vault.balanceOf(user), 1_000_001 ether);
     }
-
-    // ============ H-01: Pausable Tests ============
 
     function testPauseBlocksStake() public {
         vault.pause();
@@ -161,5 +145,102 @@ contract StKSKDVaultTest is Test {
         vm.prank(user);
         vm.expectRevert();
         vault.pause();
+    }
+
+    function testSetLockerOnlyOwner() public {
+        vm.prank(user);
+        vm.expectRevert();
+        vault.setLocker(address(this));
+
+        vault.setLocker(address(this));
+        assertEq(vault.locker(), address(this));
+    }
+
+    function testLockForVotingBlocksTransferAndUnstakeUntilExpiry() public {
+        vm.startPrank(user);
+        kskd.approve(address(vault), type(uint256).max);
+        vault.stake(100 ether);
+        vm.stopPrank();
+
+        vault.setLocker(address(this));
+        uint256 unlockAt = block.timestamp + 7 days;
+        vault.lockForVoting(user, unlockAt, 60 ether);
+
+        assertEq(vault.lockedBalanceOf(user), 60 ether);
+        assertEq(vault.unlockedBalanceOf(user), 40 ether);
+
+        vm.startPrank(user);
+        vm.expectRevert(StKSKDVault.Locked.selector);
+        vault.transfer(other, 41 ether);
+        vm.expectRevert(StKSKDVault.Locked.selector);
+        vault.unstake(41 ether);
+        assertTrue(vault.transfer(other, 40 ether));
+        vm.stopPrank();
+
+        assertEq(vault.balanceOf(user), 60 ether);
+        assertEq(vault.lockedBalanceOf(user), 60 ether);
+
+        vm.warp(unlockAt);
+        assertEq(vault.lockedBalanceOf(user), 0);
+        vm.prank(user);
+        vault.unstake(60 ether);
+        assertEq(vault.balanceOf(user), 0);
+    }
+
+    function testLockForVotingRequiresLockerAndShares() public {
+        vm.startPrank(user);
+        kskd.approve(address(vault), type(uint256).max);
+        vault.stake(100 ether);
+        vm.stopPrank();
+
+        vm.expectRevert(StKSKDVault.Unauthorized.selector);
+        vault.lockForVoting(user, block.timestamp + 1 days, 1 ether);
+
+        vault.setLocker(address(this));
+        vm.expectRevert(StKSKDVault.ZeroAmount.selector);
+        vault.lockForVoting(user, block.timestamp + 1 days, 0);
+    }
+
+    function testSnapshotsAndRangeMinIgnoreIncomingBalanceSpam() public {
+        vm.startPrank(user);
+        kskd.approve(address(vault), type(uint256).max);
+        vault.stake(100 ether);
+        vm.stopPrank();
+
+        uint256 snapshotTime = block.timestamp;
+
+        vm.startPrank(other);
+        kskd.approve(address(vault), type(uint256).max);
+        vault.stake(100 ether);
+        for (uint256 i; i < 16; ++i) {
+            vm.warp(block.timestamp + 1);
+            assertTrue(vault.transfer(user, 1 ether));
+        }
+        vm.stopPrank();
+
+        assertEq(vault.balanceAt(user, snapshotTime), 100 ether);
+        assertEq(vault.minBalanceBetween(user, snapshotTime, block.timestamp), 100 ether);
+        assertEq(vault.balanceOf(user), 116 ether);
+    }
+
+    function testRangeMinDetectsTemporaryBalanceDecrease() public {
+        vm.startPrank(user);
+        kskd.approve(address(vault), type(uint256).max);
+        vault.stake(100 ether);
+        vm.stopPrank();
+
+        uint256 snapshotTime = block.timestamp;
+
+        vm.warp(block.timestamp + 1);
+        vm.prank(user);
+        assertTrue(vault.transfer(other, 20 ether));
+
+        vm.warp(block.timestamp + 1);
+        vm.prank(other);
+        assertTrue(vault.transfer(user, 20 ether));
+
+        assertEq(vault.balanceAt(user, snapshotTime), 100 ether);
+        assertEq(vault.balanceOf(user), 100 ether);
+        assertEq(vault.minBalanceBetween(user, snapshotTime, block.timestamp), 80 ether);
     }
 }

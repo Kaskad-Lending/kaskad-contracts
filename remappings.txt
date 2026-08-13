@@ -8,6 +8,3 @@ halmos-cheatcodes/=lib/aave-v3-origin/lib/solidity-utils/lib/openzeppelin-contra
 openzeppelin-contracts-upgradeable/=lib/aave-v3-origin/lib/solidity-utils/lib/openzeppelin-contracts-upgradeable/
 openzeppelin-contracts/=lib/aave-v3-origin/lib/solidity-utils/lib/openzeppelin-contracts-upgradeable/lib/openzeppelin-contracts/
 solidity-utils/=lib/aave-v3-origin/lib/solidity-utils/src/
-@uniswap/v2-core/=lib/v2-core/
-@uniswap/v2-periphery/=lib/v2-periphery/
-@uniswap/lib/=lib/solidity-lib/

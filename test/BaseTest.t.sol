@@ -2,8 +2,8 @@
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
-import {ERC20Mintable} from "../src/mocks/ERC20Mintable.sol";
-import {MockPriceOracle} from "../src/mocks/MockPriceOracle.sol";
+import {ERC20Mintable} from "./mocks/ERC20Mintable.sol";
+import {MockPriceOracle} from "./mocks/MockPriceOracle.sol";
 import {IAaveOracle} from "@aave-v3-origin/src/contracts/interfaces/IAaveOracle.sol";
 import {IPoolAddressesProvider} from "@aave-v3-origin/src/contracts/interfaces/IPoolAddressesProvider.sol";
 import {IScaledBalanceToken} from "@aave-v3-origin/src/contracts/interfaces/IScaledBalanceToken.sol";
@@ -12,7 +12,6 @@ import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {PriceOracleSentinel} from "@aave-v3-origin/src/contracts/misc/PriceOracleSentinel.sol";
 import {SequencerOracle} from "@aave-v3-origin/src/contracts/mocks/oracle/SequencerOracle.sol";
 
-// Base test fixture with shared mocks
 contract BaseTest is Test {
     ERC20Mintable internal token18;
     ERC20Mintable internal token6;
@@ -33,16 +32,11 @@ contract BaseTest is Test {
         provider = new MockPoolAddressesProvider(address(pool), address(dataProvider), address(oracle));
         oracle.setAddressesProvider(provider);
 
-        // Deploy L2 Sequencer & Sentinel
         sequencer = new SequencerOracle(address(this));
-        // Set sequencer UP (0) and grace period passed
+
         sequencer.setAnswer(false, block.timestamp - 3601);
 
-        sentinel = new PriceOracleSentinel(
-            provider,
-            sequencer,
-            3600 // 1 hour grace period
-        );
+        sentinel = new PriceOracleSentinel(provider, sequencer, 3600);
         provider.setPriceOracleSentinel(address(sentinel));
     }
 
@@ -53,7 +47,6 @@ contract BaseTest is Test {
     }
 }
 
-// Minimal Aave oracle mock
 contract MockAaveOracle is IAaveOracle {
     mapping(address => uint256) public prices;
     address public fallbackOracle;
@@ -106,7 +99,6 @@ contract MockAaveOracle is IAaveOracle {
     }
 }
 
-// Minimal addresses provider mock
 contract MockPoolAddressesProvider is IPoolAddressesProvider {
     address private pool;
     address private dataProvider;
@@ -187,7 +179,6 @@ contract MockPoolAddressesProvider is IPoolAddressesProvider {
     }
 }
 
-// Pool mock exposing only used getters
 contract MockPool {
     struct AccountData {
         uint256 collateralBase;
@@ -227,7 +218,6 @@ contract MockPool {
     }
 }
 
-// Data provider mock
 contract MockDataProvider {
     struct ReserveTokens {
         address aToken;
@@ -250,7 +240,6 @@ contract MockDataProvider {
     }
 }
 
-// Simple scaled token mock
 contract MockScaledToken is ERC20, IScaledBalanceToken {
     uint8 private immutable dec;
     mapping(address => uint256) internal prevIndex;

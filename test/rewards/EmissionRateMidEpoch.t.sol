@@ -4,7 +4,7 @@ pragma solidity ^0.8.24;
 import {Test} from "forge-std/Test.sol";
 import {EmissionManager} from "../../src/dao/EmissionManager.sol";
 import {KSKDEmissionVault} from "../../src/dao/KSKDEmissionVault.sol";
-import {ERC20Mintable} from "../../src/mocks/ERC20Mintable.sol";
+import {ERC20Mintable} from "../mocks/ERC20Mintable.sol";
 import {RewardsDataTypes} from "@aave-v3-origin/src/contracts/rewards/libraries/RewardsDataTypes.sol";
 
 contract MockStrategyMid {
@@ -20,7 +20,6 @@ contract MockRCMid {
         uint256 ts;
         uint88 rate;
     }
-
     mapping(address => RateChange[]) public history;
 
     function configureAssets(RewardsDataTypes.RewardsConfigInput[] memory config) external {
@@ -79,8 +78,6 @@ contract EmissionRateMidEpochTest is Test {
         manager = new EmissionManager(address(this), vault, address(strategy), address(kskd), epochStart, DURATION);
         manager.initialize(address(rc));
         vault.initialize(kskd, address(manager));
-        manager.grantRole(manager.DISTRIBUTOR_ROLE(), address(this));
-        manager.grantRole(manager.GROWTH_POOL_ROLE(), address(this));
 
         address[] memory s = new address[](1);
         s[0] = supplierAsset;
@@ -92,12 +89,17 @@ contract EmissionRateMidEpochTest is Test {
         return rc.distributedOver(supplierAsset, epochStart, epochStart + DURATION);
     }
 
+    function _updateEmissionWithRollover(uint256 epoch, uint256 rolloverAmount) internal {
+        vm.prank(address(rc));
+        manager.updateEmissionWithRollover(epoch, rolloverAmount);
+    }
+
     function test_midEpochRollover_fullDistribution_halfway() public {
         uint256 base = vault.epochEmission(0);
         uint256 rollover = base;
 
         vm.warp(epochStart + DURATION / 2);
-        manager.updateEmissionWithRollover(0, rollover);
+        _updateEmissionWithRollover(0, rollover);
 
         uint256 distributed = _distributed();
         uint256 intended = base + rollover;
@@ -109,43 +111,31 @@ contract EmissionRateMidEpochTest is Test {
         uint256 rollover = 200 ether;
 
         vm.warp(epochStart + (DURATION * 9) / 10);
-        manager.updateEmissionWithRollover(0, rollover);
+        _updateEmissionWithRollover(0, rollover);
 
         uint256 distributed = _distributed();
         uint256 intended = base + rollover;
         assertApproxEqAbs(distributed, intended, DURATION, "late bump: distributed == intended");
     }
 
-    function test_midEpochGrowthBoost_fullDistribution() public {
-        uint256 base = vault.epochEmission(0);
-        uint256 boost = 400 ether;
-
-        vm.warp(epochStart + DURATION / 3);
-        manager.notifyGrowthPoolReward(boost);
-
-        uint256 distributed = _distributed();
-        uint256 intended = base + boost;
-        assertApproxEqAbs(distributed, intended, DURATION, "mid-epoch boost: distributed == intended");
-    }
-
     function test_twoBumps_inSameEpoch_fullDistribution() public {
         uint256 base = vault.epochEmission(0);
 
         vm.warp(epochStart + DURATION / 4);
-        manager.updateEmissionWithRollover(0, 100 ether);
+        _updateEmissionWithRollover(0, 100 ether);
 
         vm.warp(epochStart + (DURATION * 2) / 3);
-        manager.notifyGrowthPoolReward(250 ether);
+        _updateEmissionWithRollover(0, 350 ether);
 
         uint256 distributed = _distributed();
-        uint256 intended = base + 100 ether + 250 ether;
+        uint256 intended = base + 350 ether;
         assertApproxEqAbs(distributed, intended, DURATION * 2, "two bumps: distributed == intended");
     }
 
     function test_baseOnly_distributesFullBase() public {
         uint256 base = vault.epochEmission(0);
         uint256 distributed = _distributed();
-        assertApproxEqAbs(distributed, base, DURATION, "base: distributed == base");
+        assertApproxEqAbs(distributed, base, DURATION, "base: distributed == base (no bump)");
     }
 
     function test_postEpochBump_doesNothingForPastEpoch() public {
@@ -154,7 +144,7 @@ contract EmissionRateMidEpochTest is Test {
         vm.warp(epochStart + DURATION + 1);
 
         uint256 distBefore = _distributed();
-        manager.updateEmissionWithRollover(0, 500 ether);
+        _updateEmissionWithRollover(0, 500 ether);
         uint256 distAfter = _distributed();
 
         assertApproxEqAbs(distAfter, distBefore, DURATION, "no new distribution after epoch end");
@@ -166,31 +156,32 @@ contract EmissionRateMidEpochTest is Test {
         uint88 rateInEpoch1Before = rc.lastRate(supplierAsset);
         assertGt(rateInEpoch1Before, 0, "precondition: rate is nonzero");
 
-        manager.updateEmissionWithRollover(0, 500 ether);
+        _updateEmissionWithRollover(0, 500 ether);
 
         uint88 rateInEpoch1After = rc.lastRate(supplierAsset);
-        assertEq(rateInEpoch1After, rateInEpoch1Before, "past-epoch update must not change current rate");
+        assertEq(rateInEpoch1After, rateInEpoch1Before, "SA1: past-epoch update must not change current rate");
 
         vm.warp(epochStart + 2 * DURATION);
         uint256 epoch1Dist = rc.distributedOver(supplierAsset, epochStart + DURATION, epochStart + 2 * DURATION);
-        assertApproxEqAbs(epoch1Dist, vault.epochEmission(0), DURATION, "epoch 1 emissions preserved");
+
+        assertApproxEqAbs(epoch1Dist, vault.epochEmission(0), DURATION, "SA1: epoch 1 emissions preserved");
     }
 
     function test_futureEpochUpdate_doesNotClobberCurrentRate() public {
         uint88 rateBefore = rc.lastRate(supplierAsset);
         assertGt(rateBefore, 0);
 
-        manager.updateEmissionWithRollover(5, 500 ether);
+        _updateEmissionWithRollover(5, 500 ether);
 
         uint88 rateAfter = rc.lastRate(supplierAsset);
-        assertEq(rateAfter, rateBefore, "future-epoch update must not change current rate");
+        assertEq(rateAfter, rateBefore, "SA1: future-epoch update must not change current rate");
     }
 
     function test_futureEpochMisCall_doesNotPhantomAccrue() public {
-        manager.updateEmissionWithRollover(5, 1_000 ether);
+        _updateEmissionWithRollover(5, 1_000 ether);
 
         vm.warp(epochStart + 5 * DURATION);
-        manager.updateEmissionWithRollover(5, 1_000 ether);
+        _updateEmissionWithRollover(5, 1_000 ether);
 
         vm.warp(epochStart + 6 * DURATION);
         uint256 distEpoch5 = rc.distributedOver(supplierAsset, epochStart + 5 * DURATION, epochStart + 6 * DURATION);

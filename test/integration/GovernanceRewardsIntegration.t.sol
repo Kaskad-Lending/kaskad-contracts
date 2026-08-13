@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {Test} from "forge-std/Test.sol";
 import {RewardsDataTypes} from "../../lib/aave-v3-origin/src/contracts/rewards/libraries/RewardsDataTypes.sol";
 import {
     ITransferStrategyBase
@@ -14,11 +13,10 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {KSKD} from "../../src/KSKD.sol";
 import {KaskadGovernor} from "../../src/dao/KaskadGovernor.sol";
 import {KaskadStrategy} from "../../src/dao/KaskadStrategy.sol";
-import {IKaskadStrategy} from "../../src/interfaces/IKaskadStrategy.sol";
 import {KaskadActivityTracker} from "../../src/dao/KaskadActivityTracker.sol";
 import {KaskadRewardsController} from "../../src/KaskadRewardsController.sol";
 import {DecisionParams} from "../../src/utils/DecisionParams.sol";
-import {SupplyAdjustment} from "../../src/utils/SupplyAdjustment.sol";
+import {StKSKDVault} from "../../src/pools/StKSKDVault.sol";
 import {MockScaledToken, BaseTest} from "../BaseTest.t.sol";
 
 contract StrategyWithCustomWeight is KaskadStrategy {
@@ -33,7 +31,7 @@ contract StrategyWithCustomWeight is KaskadStrategy {
         uint256 epochDuration
     ) KaskadStrategy(basketToken_, kskd_, provider_, admin_, epochStartTimestamp, epochDuration) {}
 
-    function setVotingWeightFor(address account, uint256 weight) external onlyRole(DEFAULT_ADMIN_ROLE) {
+    function setVotingWeightFor(address account, uint256 weight) external onlyOwner {
         customWeight[account] = weight;
     }
 
@@ -52,18 +50,15 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
     KaskadGovernor internal governor;
     KaskadRewardsController internal rewards;
     KaskadActivityTracker internal tracker;
+    StKSKDVault internal stVault;
     MockScaledToken internal aToken;
     MockScaledToken internal vToken;
 
-    /// @dev Mock EmissionManager function for testing
     function maybeDistributeEpoch(uint256) external returns (bool) {
         return false;
     }
 
-    /// @dev Mock EmissionManager function for testing (issue #38 delta recycling)
-    function updateEmissionWithRollover(uint256, uint256) external {
-        // no-op for testing
-    }
+    function updateEmissionWithRollover(uint256, uint256) external {}
 
     function setUp() public override {
         vm.warp(1_000_000);
@@ -76,7 +71,8 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
         aToken.mint(user2, 50 ether);
         aToken.mint(address(0xdead), 850 ether);
 
-        kskd = new KSKD("Kaskad", "KSKD", address(this), address(this), address(this), address(this));
+        kskd = new KSKD(address(this));
+        stVault = new StKSKDVault(kskd, "Staked KSKD", "stKSKD", address(this));
         strategy = new StrategyWithCustomWeight(token18, kskd, provider, address(this), block.timestamp, EPOCH_DURATION);
         governor = new KaskadGovernor(strategy, address(this), block.timestamp, EPOCH_DURATION);
 
@@ -87,16 +83,28 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
             address(kskd),
             block.timestamp,
             EPOCH_DURATION,
+            address(this),
             address(this)
         );
 
-        strategy.initialize(governor, address(0xBEEF));
+        strategy.initialize(governor, address(stVault));
+        stVault.setLocker(address(strategy));
+        _stakeForVoting(user1, 100 ether);
+        _stakeForVoting(user2, 100 ether);
 
-        tracker = new KaskadActivityTracker(strategy, rewards, block.timestamp, EPOCH_DURATION);
+        tracker = new KaskadActivityTracker(strategy, rewards, block.timestamp, EPOCH_DURATION, address(this));
         strategy.setActivityTracker(address(tracker));
         rewards.initialize(address(tracker));
 
         _configureRewards();
+    }
+
+    function _stakeForVoting(address account, uint256 amount) internal {
+        assertTrue(kskd.transfer(account, amount));
+        vm.startPrank(account);
+        kskd.approve(address(stVault), amount);
+        stVault.stake(amount);
+        vm.stopPrank();
     }
 
     function _configureRewards() internal {
@@ -116,8 +124,6 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
     function testMultiUserDecisionAggregation() public {
         strategy.setVotingWeightFor(user1, 2);
         strategy.setVotingWeightFor(user2, 8);
-
-        // Bounds are set from constructor (85-115 for TVL_MIN_SUPPLY_USD)
 
         uint256 epochEnd = strategy.end(0);
         vm.warp(epochEnd + 1);
@@ -146,7 +152,6 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
         strategy.setVotingWeightFor(user2, 1);
 
         uint256 epochEnd = strategy.end(0);
-        // Bounds are set from constructor (85-115 for TVL_MIN_SUPPLY_USD)
 
         vm.warp(epochEnd + 1);
         vm.prank(user1);
@@ -170,7 +175,7 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
         (uint256 epochId,,, uint64 supplierEligibleSince,,, bool supplierEligible,) = strategy.userEpochState(user1);
         assertEq(epochId, 2);
         assertTrue(supplierEligible);
-        // With new timestamp-based eligibility, check eligibleSince is set
+
         assertGt(supplierEligibleSince, 0);
         assertTrue(strategy.isEligibleSupplier(user1, 2));
     }
@@ -207,8 +212,7 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
         tracker.closeUserEpochs(assets, user1);
         tracker.closeUserEpochs(assets, user2);
 
-        // Transfer enough KSKD to cover potential rewards
-        kskd.transfer(address(rewards), 1_000_000 ether);
+        assertTrue(kskd.transfer(address(rewards), 1_000_000 ether));
 
         vm.prank(user1);
         uint256 claimed1 = rewards.claimRewardsToSelf(assets, type(uint256).max, address(kskd));
@@ -219,6 +223,36 @@ contract GovernanceRewardsIntegrationTest is BaseTest {
         assertEq(claimed2, 0);
         assertEq(kskd.balanceOf(user1), claimed1);
         assertEq(kskd.balanceOf(user2), 0);
-        assertGt(rewards.getUndistributed(2, address(kskd)), 0);
+        assertGt(rewards.undistributedPerEpoch(2, address(kskd)), 0);
+    }
+
+    function testActivityTrackerHandleActionClosesStrategySnapshotsAcrossEpochBoundary() public {
+        pool.setAccountData(user1, 200 * 1e8, 0, 0);
+
+        vm.prank(address(aToken));
+        rewards.handleAction(user1, 1_000 ether, 100 ether);
+
+        (, uint256 initialSupplierBase,,,,,,) = strategy.userEpochState(user1);
+        assertEq(initialSupplierBase, 200 * 1e8);
+        assertEq(strategy.cachedTVL(), 1_000 * 1e8);
+
+        vm.warp(strategy.end(0) + 1);
+        pool.setAccountData(user1, 1, 0, 0);
+
+        vm.prank(address(aToken));
+        rewards.handleAction(user1, 1_000 ether, 1);
+
+        (uint256 supplierBase,,,, bool snapshotRecorded) = strategy.votingSnapshots(user1, 0);
+        assertEq(supplierBase, 200 * 1e8);
+        assertTrue(snapshotRecorded);
+
+        (uint256 protocolCollateral, uint256 protocolDebt, bool protocolRecorded) = strategy.protocolSnapshots(0);
+        assertEq(protocolCollateral, 1_000 * 1e8);
+        assertEq(protocolDebt, 0);
+        assertTrue(protocolRecorded);
+
+        (uint256 epochId, uint256 currentSupplierBase,,,,,,) = strategy.userEpochState(user1);
+        assertEq(epochId, 1);
+        assertEq(currentSupplierBase, 1);
     }
 }

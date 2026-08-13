@@ -3,7 +3,7 @@ pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
 import {KSKDEmissionVault} from "../../src/dao/KSKDEmissionVault.sol";
-import {ERC20Mintable} from "../../src/mocks/ERC20Mintable.sol";
+import {ERC20Mintable} from "../mocks/ERC20Mintable.sol";
 
 contract KSKDEmissionVaultTest is Test {
     KSKDEmissionVault internal vault;
@@ -20,7 +20,7 @@ contract KSKDEmissionVaultTest is Test {
     function testInitializeSetsPool() public {
         vault.initialize(kskd, manager);
         assertEq(vault.emissionPool(), kskd.balanceOf(address(vault)));
-        assertTrue(vault.hasRole(vault.EMISSION_MANAGER_ROLE(), manager));
+        assertEq(vault.emissionManager(), manager);
     }
 
     function testInitializeRevertsAlready() public {
@@ -65,17 +65,14 @@ contract KSKDEmissionVaultTest is Test {
     }
 
     function testPullRevertsNotInitialized() public {
-        // Before initialize, kskd is address(0) which triggers NotInitialized
-        // But since EMISSION_MANAGER_ROLE is also not set, we get AccessControl error first
-        // Testing that the vault cannot be used before initialization
         KSKDEmissionVault vault2 = new KSKDEmissionVault(block.timestamp, 30 days);
-        vm.expectRevert(); // AccessControl or NotInitialized - both are valid
+        vm.expectRevert(KSKDEmissionVault.UnauthorizedCaller.selector);
         vault2.pullForEpoch(0, receiver);
     }
 
-    function testPullWithoutRoleReverts() public {
+    function testPullByNonManagerReverts() public {
         vault.initialize(kskd, manager);
-        vm.expectRevert();
+        vm.expectRevert(KSKDEmissionVault.UnauthorizedCaller.selector);
         vault.pullForEpoch(0, receiver);
     }
 

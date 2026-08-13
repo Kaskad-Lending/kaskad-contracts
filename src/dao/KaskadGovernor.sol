@@ -2,13 +2,13 @@
 pragma solidity ^0.8.24;
 
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
-import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
 import {IKaskadStrategy} from "../interfaces/IKaskadStrategy.sol";
 import {DecisionParams} from "../utils/DecisionParams.sol";
 import {EpochConfig} from "../config/kaskad/EpochConfig.sol";
-import {IEmissionManager} from "../interfaces/IEmissionManager.sol";
 
-contract KaskadGovernor is ReentrancyGuard, AccessControl, DecisionParams, EpochConfig {
+contract KaskadGovernor is ReentrancyGuard, Ownable2Step, DecisionParams, EpochConfig {
     error StrategyZeroAddress();
     error EpochAlreadyFinalized();
     error VotingWindowNotStarted();
@@ -25,7 +25,6 @@ contract KaskadGovernor is ReentrancyGuard, AccessControl, DecisionParams, Epoch
     error InvalidDecision();
     error InvalidDecisionHandler();
     error ParamStoreZeroAddress();
-    error AdminZeroAddress();
 
     event Voted(
         uint256 indexed epoch,
@@ -34,9 +33,7 @@ contract KaskadGovernor is ReentrancyGuard, AccessControl, DecisionParams, Epoch
         uint16 valueBps,
         uint256 weight
     );
-    event EpochHookFailed(uint256 indexed epoch, address indexed hook);
     event EpochFinalized(uint256 indexed epoch, uint16[10] decisions);
-    event EmissionManagerSet(address indexed emissionManager);
 
     struct GovernorDecisionParams {
         uint16 minBps;
@@ -44,9 +41,6 @@ contract KaskadGovernor is ReentrancyGuard, AccessControl, DecisionParams, Epoch
     }
     uint256 public immutable VOTING_WINDOW;
     IKaskadStrategy public immutable strategy;
-
-    // Epoch hook targets (set via admin)
-    address public emissionManager;
 
     mapping(uint256 => mapping(Decision => uint256)) private sumWeights;
     mapping(uint256 => mapping(Decision => uint256)) private sumWeightedValues;
@@ -59,23 +53,15 @@ contract KaskadGovernor is ReentrancyGuard, AccessControl, DecisionParams, Epoch
     mapping(Decision => GovernorDecisionParams) private _decisionParams;
 
     constructor(IKaskadStrategy strategy_, address admin_, uint256 epochStartTimestamp, uint256 epochDuration)
+        Ownable(admin_)
         DecisionParams()
         EpochConfig(epochStartTimestamp, epochDuration)
     {
-        if (address(strategy_) == address(0)) {
-            revert StrategyZeroAddress();
-        }
-
-        if (admin_ == address(0)) {
-            revert AdminZeroAddress();
-        }
+        if (address(strategy_) == address(0)) revert StrategyZeroAddress();
 
         strategy = strategy_;
         VOTING_WINDOW = DURATION / 4;
 
-        _grantRole(DEFAULT_ADMIN_ROLE, admin_);
-
-        // Initialize decision parameters from DecisionParams ranges
         _initDecisionParams();
     }
 
@@ -113,7 +99,7 @@ contract KaskadGovernor is ReentrancyGuard, AccessControl, DecisionParams, Epoch
             revert VotingWindowNotStarted();
         }
 
-        if (block.timestamp > epochEnd + VOTING_WINDOW) {
+        if (block.timestamp >= epochEnd + VOTING_WINDOW) {
             revert VotingWindowClosed();
         }
 
@@ -126,8 +112,6 @@ contract KaskadGovernor is ReentrancyGuard, AccessControl, DecisionParams, Epoch
             revert AlreadyVoted();
         }
 
-        // Auto-sync position for fresh voting weight calculation
-        // Uses syncForVoting which doesn't update cooldown timestamp
         strategy.syncForVoting(msg.sender);
 
         uint256 weight = strategy.votingWeight(msg.sender);
@@ -160,18 +144,16 @@ contract KaskadGovernor is ReentrancyGuard, AccessControl, DecisionParams, Epoch
 
         uint256 epochEnd = end(epoch);
 
-        if (block.timestamp <= epochEnd + VOTING_WINDOW) {
+        if (block.timestamp < epochEnd + VOTING_WINDOW) {
             revert VotingWindowActive();
         }
 
         for (uint8 i = 1; i <= 10; ++i) {
             Decision d = Decision(i);
 
-            GovernorDecisionParams memory p = _decisionParams[d];
-
             uint256 totalWeight = sumWeights[epoch][d];
 
-            uint16 value = p.minBps;
+            uint16 value = _boundedDecisionValue(d, _currentDecisionValue(d));
 
             if (totalWeight > 0) {
                 value = uint16(sumWeightedValues[epoch][d] / totalWeight);
@@ -187,25 +169,55 @@ contract KaskadGovernor is ReentrancyGuard, AccessControl, DecisionParams, Epoch
         epochFinalized[epoch] = true;
 
         emit EpochFinalized(epoch, results);
-
-        // Execute epoch hooks (safe, uses try/catch to never block finalization)
-        _executeEpochHooks(epoch);
     }
 
-    /// @notice Execute post-finalization hooks
-    function _executeEpochHooks(uint256 epoch) internal {
-        if (emissionManager != address(0)) {
-            try IEmissionManager(emissionManager).maybeDistributeEpoch(epoch) {}
-            catch {
-                emit EpochHookFailed(epoch, emissionManager);
-            }
+    function _currentDecisionValue(Decision d) internal view returns (uint16) {
+        if (d == Decision.TVL_MIN_SUPPLY_USD) {
+            return uint16(strategy.supplierDepositMinUsd() / 1e8);
         }
+        if (d == Decision.TVL_MIN_SUPPLY_UPTIME_BPS) {
+            return strategy.supplierUptimeThresholdBps();
+        }
+        if (d == Decision.BORROWER_MIN_LTV_BPS) {
+            return _strategyUint16(bytes4(keccak256("borrowerLtvThresholdBps()")), BORROWER_MIN_LTV_BPS_BASE);
+        }
+        if (d == Decision.BORROWER_MIN_UPTIME_BPS) {
+            return strategy.borrowerUptimeThresholdBps();
+        }
+        if (d == Decision.EMISSION_SUPPLIERS_SHARE_BPS) {
+            return strategy.emissionSplitBps();
+        }
+        if (d == Decision.UNDISTRIBUTED_TO_NEXT_EPOCH_BPS) {
+            return strategy.undistributedToNextEpochBps();
+        }
+        if (d == Decision.DAO_TVL_INCENTIVES_SHARE_BPS) {
+            return strategy.cashflowToVotersBpsGov();
+        }
+        if (d == Decision.DAO_BURN_SHARE_BPS) {
+            return strategy.supplyAdjustmentShareBpsGov();
+        }
+        if (d == Decision.DAO_KASPA_CORE_SHARE_BPS) {
+            return strategy.coreFundingShareBpsGov();
+        }
+        if (d == Decision.MILESTONE_TVL_VS_VESTED_SHARE_BPS) {
+            return strategy.milestoneTvlVsVestedBps();
+        }
+        revert InvalidDecision();
     }
 
-    /// @notice Set emission manager for epoch hooks
-    function setEmissionManager(address emissionManager_) external onlyRole(DEFAULT_ADMIN_ROLE) {
-        emissionManager = emissionManager_;
-        emit EmissionManagerSet(emissionManager_);
+    function _strategyUint16(bytes4 selector, uint16 fallbackValue) internal view returns (uint16) {
+        (bool ok, bytes memory data) = address(strategy).staticcall(abi.encodeWithSelector(selector));
+        if (!ok || data.length < 32) {
+            return fallbackValue;
+        }
+        return uint16(uint256(bytes32(data)));
+    }
+
+    function _boundedDecisionValue(Decision d, uint16 value) internal view returns (uint16) {
+        GovernorDecisionParams memory p = _decisionParams[d];
+        if (value < p.minBps) return p.minBps;
+        if (value > p.maxBps) return p.maxBps;
+        return value;
     }
 
     function epochDecision(uint256 epoch, Decision decision) external view returns (uint16) {

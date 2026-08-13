@@ -4,12 +4,11 @@ pragma solidity ^0.8.24;
 import {Test} from "forge-std/Test.sol";
 import {EmissionManager} from "../../src/dao/EmissionManager.sol";
 import {KSKDEmissionVault} from "../../src/dao/KSKDEmissionVault.sol";
-import {ERC20Mintable} from "../../src/mocks/ERC20Mintable.sol";
+import {ERC20Mintable} from "../mocks/ERC20Mintable.sol";
 import {IEmissionManager} from "../../src/interfaces/IEmissionManager.sol";
 import {IKaskadStrategy} from "../../src/interfaces/IKaskadStrategy.sol";
 import {RewardsDataTypes} from "@aave-v3-origin/src/contracts/rewards/libraries/RewardsDataTypes.sol";
 
-/// @dev Mock strategy that returns configurable emissionSplitBps
 contract MockStrategyForEmission {
     uint16 public emissionSplitBps = 5000;
 
@@ -36,10 +35,8 @@ contract EmissionManagerTest is Test {
         rewardsControllerMock = new MockRewardsControllerForEmission();
         manager = new EmissionManager(governor, vault, address(strategy), address(kskd), block.timestamp, 30 days);
         manager.initialize(address(rewardsControllerMock));
-        // Initialize vault with manager as emission manager
+
         vault.initialize(kskd, address(manager));
-        manager.grantRole(manager.DISTRIBUTOR_ROLE(), address(this));
-        manager.grantRole(manager.GROWTH_POOL_ROLE(), address(this));
     }
 
     function testEmissionSplitFromStrategy() public {
@@ -49,14 +46,17 @@ contract EmissionManagerTest is Test {
     }
 
     function testDistributeEpochEmission() public {
+        vm.prank(address(rewardsControllerMock));
         manager.maybeDistributeEpoch(0);
         assertTrue(vault.epochClaimed(0));
         assertGt(vault.emittedTotal(), 0);
     }
 
     function testDistributeEpochTwiceReverts() public {
+        vm.prank(address(rewardsControllerMock));
         manager.maybeDistributeEpoch(0);
-        // Second call returns false (already claimed), doesn't revert
+
+        vm.prank(address(rewardsControllerMock));
         bool distributed = manager.maybeDistributeEpoch(0);
         assertFalse(distributed);
     }
@@ -68,7 +68,7 @@ contract EmissionManagerTest is Test {
         manager.maybeDistributeEpoch(0);
     }
 
-    function testNotifyGrowthPoolRewardUpdatesConfiguredAssets() public {
+    function testUpdateEmissionWithRolloverUpdatesConfiguredAssets() public {
         strategy.setEmissionSplitBps(10000);
 
         address[] memory supplierAssets = new address[](1);
@@ -76,22 +76,23 @@ contract EmissionManagerTest is Test {
         address[] memory borrowerAssets = new address[](0);
         manager.configureAssets(supplierAssets, borrowerAssets);
 
-        uint256 growthBoost = 120 ether;
-        manager.notifyGrowthPoolReward(growthBoost);
+        uint256 rollover = 120 ether;
+        vm.prank(address(rewardsControllerMock));
+        manager.updateEmissionWithRollover(0, rollover);
 
-        uint256 expectedRate = (vault.epochEmission(0) + growthBoost) / 30 days;
+        uint256 expectedRate = (vault.epochEmission(0) + rollover) / 30 days;
         assertEq(rewardsControllerMock.emissionPerSecond(supplierAsset), expectedRate);
 
+        vm.prank(address(rewardsControllerMock));
         manager.updateEmissionWithRollover(0, 0);
         assertEq(rewardsControllerMock.emissionPerSecond(supplierAsset), expectedRate);
     }
 
-    function testConfigureAssetsIncludesStoredBoostAndRollover() public {
+    function testConfigureAssetsIncludesStoredRollover() public {
         strategy.setEmissionSplitBps(6000);
 
-        uint256 growthBoost = 200 ether;
         uint256 rollover = 300 ether;
-        manager.notifyGrowthPoolReward(growthBoost);
+        vm.prank(address(rewardsControllerMock));
         manager.updateEmissionWithRollover(0, rollover);
 
         address[] memory supplierAssets = new address[](1);
@@ -100,12 +101,62 @@ contract EmissionManagerTest is Test {
         borrowerAssets[0] = borrowerAsset;
         manager.configureAssets(supplierAssets, borrowerAssets);
 
-        uint256 totalEmission = vault.epochEmission(0) + growthBoost + rollover;
+        uint256 totalEmission = vault.epochEmission(0) + rollover;
         uint256 expectedSupplierRate = ((totalEmission * 6000) / 10000) / 30 days;
         uint256 expectedBorrowerRate = (totalEmission - ((totalEmission * 6000) / 10000)) / 30 days;
 
         assertEq(rewardsControllerMock.emissionPerSecond(supplierAsset), expectedSupplierRate);
         assertEq(rewardsControllerMock.emissionPerSecond(borrowerAsset), expectedBorrowerRate);
+    }
+
+    function testConfigureAssetsZeroesRemovedAssets() public {
+        strategy.setEmissionSplitBps(10000);
+
+        address[] memory firstSupplierAssets = new address[](1);
+        firstSupplierAssets[0] = supplierAsset;
+        manager.configureAssets(firstSupplierAssets, new address[](0));
+
+        uint256 expectedRate = vault.epochEmission(0) / 30 days;
+        assertEq(rewardsControllerMock.emissionPerSecond(supplierAsset), expectedRate);
+
+        address replacementAsset = address(0xA2);
+        address[] memory secondSupplierAssets = new address[](1);
+        secondSupplierAssets[0] = replacementAsset;
+        manager.configureAssets(secondSupplierAssets, new address[](0));
+
+        assertEq(rewardsControllerMock.emissionPerSecond(supplierAsset), 0);
+        assertEq(rewardsControllerMock.emissionPerSecond(replacementAsset), expectedRate);
+    }
+
+    function testConfigureAssetsRejectsZeroAndDuplicateAssets() public {
+        address[] memory supplierAssets = new address[](2);
+        supplierAssets[0] = supplierAsset;
+        supplierAssets[1] = supplierAsset;
+
+        vm.expectRevert(abi.encodeWithSelector(EmissionManager.DuplicateAsset.selector, supplierAsset));
+        manager.configureAssets(supplierAssets, new address[](0));
+
+        address[] memory zeroBorrowerAssets = new address[](1);
+        zeroBorrowerAssets[0] = address(0);
+
+        vm.expectRevert(IEmissionManager.ZeroAddress.selector);
+        manager.configureAssets(new address[](0), zeroBorrowerAssets);
+    }
+
+    function testInvalidSplitRevertsBeforeRateOrDistributionMutation() public {
+        strategy.setEmissionSplitBps(10001);
+
+        address[] memory supplierAssets = new address[](1);
+        supplierAssets[0] = supplierAsset;
+
+        vm.expectRevert(IEmissionManager.InvalidSplit.selector);
+        manager.configureAssets(supplierAssets, new address[](0));
+        assertEq(rewardsControllerMock.emissionPerSecond(supplierAsset), 0);
+
+        vm.prank(address(rewardsControllerMock));
+        vm.expectRevert(IEmissionManager.InvalidSplit.selector);
+        manager.maybeDistributeEpoch(0);
+        assertFalse(vault.epochClaimed(0));
     }
 }
 
